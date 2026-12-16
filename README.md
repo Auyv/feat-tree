@@ -42,6 +42,10 @@ node server.js --data D:\cfg   # use a custom data directory
 
 The service listens on the LAN by default so product managers can fill in configuration sheets from another machine on the same trusted network.
 
+## Customization
+
+The organization name is server-side data, not project branding. Fresh installations default to `azToolXxxx`; change it in **Settings → Basic information** or through `POST /api/settings`. The name is shown in the sidebar and included in generated Excel, HTML and C-header artifacts.
+
 ## Feature Tree Model
 
 Feature IDs are hierarchical and generated automatically:
@@ -107,6 +111,10 @@ FeatTree 是面向嵌入式产品线的本地化功能树配置管理工具。�
 3. **离线 HTML 填写包**：生成单文件 HTML，双击即可填写并导出 JSON 回传。
 
 研发维护功能库、发布版本、导入和删除操作可受工程师口令保护；产品经理填写配置单不需要口令。
+
+### 组织名称定制
+
+组织名称是服务端运行数据，不是 FeatTree 的项目品牌。全新安装默认显示 `azToolXxxx`，可在 **系统设置 → 基本信息 → 公司 / 团队名称** 中修改，也可通过 `POST /api/settings` 更新。该名称会显示在侧边栏，并写入 Excel、HTML 和 C 头文件等导出产物。
 
 ### 导出产物
 

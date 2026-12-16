@@ -34,7 +34,7 @@ export function renderSettings() {
           <div class="card-body">
             <div class="field">
               <label>公司 / 团队名称</label>
-              <input class="input" id="set-org" value="${esc(settings.orgName || '')}" maxlength="60" placeholder="显示在标题与导出文件中" />
+              <input class="input" id="set-org" value="${esc(settings.orgName || '')}" maxlength="60" placeholder="默认 azToolXxxx，显示在标题与导出文件中" />
             </div>
             <div class="field">
               <label>备注</label>

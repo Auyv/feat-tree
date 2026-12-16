@@ -143,7 +143,7 @@ const product = {
   status: 'draft',
 };
 
-const settings = { orgName: '示例科技', adminPin: '', note: '测试数据' };
+const settings = { orgName: 'azToolXxxx', adminPin: '', note: '测试数据' };
 const version = { id: 'LV-001', version: '1.0', note: '首个基线版本' };
 const generatedAt = '2026-12-13T12:00:00.000Z';
 

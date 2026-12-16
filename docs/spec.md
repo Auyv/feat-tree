@@ -21,7 +21,7 @@
 {
   "schemaVersion": 2,
   "settings": {
-    "orgName": "示例科技",
+    "orgName": "azToolXxxx",
     "adminPin": "",        // 空字符串表示未启用工程师口令
     "note": ""
   },

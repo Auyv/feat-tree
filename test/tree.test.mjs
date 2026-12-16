@@ -6,6 +6,7 @@ import { carryTree, makeTree, nextTreeId } from '../lib/tree-model.js';
 import { buildTreeWorkbook, parseTreeRows } from '../lib/tree-xlsx.js';
 import { writeXlsx, readXlsx } from '../lib/xlsx.js';
 import { buildCHeader, buildJsonConfig } from '../lib/exports.js';
+import { createSeedDb } from '../lib/seed.js';
 
 const categories = [
   { id: 'C-01', name: '基本信息', order: 10 },
@@ -32,6 +33,10 @@ function recursiveFeatures() {
     },
   ];
 }
+
+test('首次初始化的默认组织名不包含归属指向', () => {
+  assert.equal(createSeedDb().settings.orgName, 'azToolXxxx');
+});
 
 test('旧分类/通道模型迁移为递归编号，并保留原配置值', () => {
   const oldFeatures = [
