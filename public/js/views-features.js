@@ -114,7 +114,7 @@ function treeHtml({ roots, byId }, folded) {
         <div class="tree-actions">
           ${type === 'int' && f.channelCount ? `<button class="btn sm" data-act="add-child" data-id="${id}" title="在「${name}」下添加子功能">${icon('plus')}子功能</button>` : ''}
           <button class="icon-btn" data-act="edit-feature" data-id="${id}" aria-label="编辑${name}" title="编辑">${icon('edit')}</button>
-          <button class="icon-btn danger" data-act="delete-feature" data-id="${id}" aria-label="删除${name}" ${children.length ? 'disabled title="请先删除下级子功能"' : 'title="删除"'}>${icon('trash')}</button>
+          <button class="icon-btn danger" data-act="delete-feature" data-id="${id}" aria-label="删除${name}" title="${children.length ? '递归删除整棵子树' : '删除'}">${icon('trash')}</button>
         </div>
       </div>
       ${descendants ? `<ul class="tree-children" id="tree-children-${id}" ${collapsed ? 'hidden' : ''}>${descendants}</ul>` : ''}
@@ -597,21 +597,47 @@ async function deleteFeature(id) {
   if (!(await ensureAdmin())) return;
   const feature = state.db.features.find((item) => item.id === id);
   if (!feature) return;
-  const dependents = state.db.features.filter((item) => (item.dependencies || []).includes(id));
-  if (dependents.length) {
-    toast(`无法删除：「${feature.name}」被 ${dependents.map((item) => item.name).join('、')} 依赖`, 'error');
+
+  const branch = [];
+  const seen = new Set();
+  const queue = [id];
+  while (queue.length) {
+    const current = queue.shift();
+    if (seen.has(current)) continue;
+    seen.add(current);
+    const item = state.db.features.find((entry) => entry.id === current);
+    if (item) branch.push(item);
+    for (const child of state.db.features.filter((entry) => entry.parentId === current)) queue.push(child.id);
+  }
+  const removalIds = new Set(branch.map((item) => item.id));
+  const externalRefs = [];
+  for (const item of state.db.features) {
+    if (removalIds.has(item.id)) continue;
+    const dependencyHits = (item.dependencies || []).filter((refId) => removalIds.has(refId));
+    const requireHits = (item.requires || []).filter((refId) => removalIds.has(refId));
+    if (dependencyHits.length) externalRefs.push(`「${item.name}」依赖被删除项`);
+    if (requireHits.length) externalRefs.push(`「${item.name}」以被删除项为前置条件`);
+  }
+  if (externalRefs.length) {
+    toast(`无法递归删除：${[...new Set(externalRefs)].slice(0, 3).join('；')}，请先解除引用`, 'error');
     return;
   }
+
+  const preview = branch
+    .slice(0, 8)
+    .map((item) => `• ${esc(item.name)} <code class="mono">${esc(item.id)}</code>`)
+    .join('<br/>');
+  const more = branch.length > 8 ? `<br/>… 以及另外 ${branch.length - 8} 项` : '';
   const ok = await confirmDialog({
-    title: '删除功能项',
-    message: `确定删除「<b>${esc(feature.name)}</b>」（<code class="mono">${esc(feature.id)} · ${esc(feature.code)}</code>）吗？<br/><br/>已发布的版本快照不受影响，操作可在审计记录中还原。`,
-    confirmText: '确认删除',
+    title: branch.length > 1 ? '递归删除功能树' : '删除功能项',
+    message: `确定删除以下 <b>${branch.length}</b> 项功能吗？<br/><br/>${preview}${more}<br/><br/>已发布的版本快照不受影响；本次操作会作为一条审计记录，可整体还原。`,
+    confirmText: branch.length > 1 ? `递归删除 ${branch.length} 项` : '确认删除',
     danger: true,
   });
   if (!ok) return;
   try {
     const result = await api('/api/feature/delete', { method: 'POST', body: { id } });
-    toast('功能项已删除');
+    toast(result.removedCount > 1 ? `已递归删除 ${result.removedCount} 项功能` : '功能项已删除');
     if (result.affectedProducts?.length) {
       toast(`已同步更新 ${result.affectedProducts.length} 份工作副本配置单`, 'warn');
     }

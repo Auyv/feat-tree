@@ -247,6 +247,83 @@ try {
   );
   log(`差异报告：新增 ${diff.data.counts.added} / 变更 ${diff.data.counts.changed} / 保留 ${diff.data.counts.kept}`);
 
+  const tempRoot = await post('feature', {
+    name: '临时递归模块',
+    code: 'CFG_TMP_ROOT_COUNT',
+    categoryId: 'C-01',
+    type: 'int',
+    channelCount: true,
+    channelLabel: '项',
+    channelMax: 1,
+    defaultValue: 1,
+  });
+  const tempCount = await post('feature', {
+    name: '临时子组数',
+    code: 'CFG_TMP_GROUP_COUNT',
+    categoryId: 'C-01',
+    type: 'int',
+    channelCount: true,
+    channelLabel: '组',
+    channelMax: 1,
+    defaultValue: 1,
+    parentId: tempRoot.feature.id,
+  });
+  await post('feature', {
+    name: '临时文本项',
+    code: 'CFG_TMP_TEXT',
+    categoryId: 'C-01',
+    type: 'string',
+    maxLength: 20,
+    parentId: tempCount.feature.id,
+  });
+  const tempBool = await post('feature', {
+    name: '临时布尔项',
+    code: 'CFG_TMP_BOOL',
+    categoryId: 'C-01',
+    type: 'bool',
+    parentId: tempCount.feature.id,
+  });
+  const externalBool = await post('feature', {
+    name: '外部依赖功能',
+    code: 'CFG_EXTERNAL_DEP',
+    categoryId: 'C-01',
+    type: 'bool',
+    dependencies: [tempBool.feature.id],
+  });
+  const workingProduct = (await post('product', { name: '递归删除工作副本', baseVersionId: '' })).product;
+  assert.ok(workingProduct.selections[tempRoot.feature.id], '工作副本包含临时根功能');
+  assert.ok(workingProduct.selections[`${tempBool.feature.id}@1.1`], '工作副本包含临时递归实例');
+
+  const blockedRecursive = await request('/api/feature/delete', { method: 'POST', body: { id: tempRoot.feature.id } });
+  assertStatus(blockedRecursive, 409, '树外依赖引用应阻止递归删除');
+  await post('feature/delete', { id: externalBool.feature.id });
+  const recursiveDelete = await post('feature/delete', { id: tempRoot.feature.id });
+  assert.equal(recursiveDelete.removedCount, 4, '递归删除包含根、子组和两个叶子项');
+  assert.ok(recursiveDelete.affectedProducts.includes('递归删除工作副本'), '工作副本配置单应同步清理');
+  const afterRecursive = await request('/api/state');
+  assertStatus(afterRecursive, 200, '读取递归删除后的状态');
+  const afterDb = afterRecursive.data.db;
+  assert.ok(!afterDb.features.some((feature) => feature.id === tempRoot.feature.id || feature.parentId === tempRoot.feature.id), '临时子树已删除');
+  const cleanedProduct = afterDb.products.find((item) => item.id === workingProduct.id);
+  assert.equal(cleanedProduct.selections[tempRoot.feature.id], undefined, '根功能实例已清理');
+  assert.equal(cleanedProduct.selections[`${tempBool.feature.id}@1.1`], undefined, '递归实例已清理');
+
+  const auditAfterDelete = await request('/api/audit?limit=1');
+  assertStatus(auditAfterDelete, 200, '读取递归删除审计');
+  const deleteEntry = auditAfterDelete.data.entries[0];
+  assert.equal(deleteEntry.action, '删除功能项');
+  await post(`audit/${deleteEntry.id}/restore`, {});
+  const afterRestore = await request('/api/state');
+  assertStatus(afterRestore, 200, '读取还原后的状态');
+  const restoredDb = afterRestore.data.db;
+  assert.ok(restoredDb.features.some((feature) => feature.id === tempRoot.feature.id), '审计可还原被删除的根功能');
+  assert.ok(restoredDb.features.some((feature) => feature.id === tempBool.feature.id), '审计可还原被删除的递归子项');
+  const restoredProduct = restoredDb.products.find((item) => item.id === workingProduct.id);
+  assert.ok(restoredProduct.selections[`${tempBool.feature.id}@1.1`], '审计可还原工作副本递归实例');
+  const cleanupDelete = await post('feature/delete', { id: tempRoot.feature.id });
+  assert.equal(cleanupDelete.removedCount, 4, '还原后可再次递归删除临时子树');
+  log('递归删除会移除整棵子树、保留外部引用保护、清理工作副本并可整体还原');
+
   await post('settings', { adminPin: '1234' });
   pin = '';
   const denied = await request('/api/feature/delete', { method: 'POST', body: { id: nestedLeaf.feature.id } });
@@ -254,15 +331,17 @@ try {
   const auditDenied = await request('/api/audit');
   assertStatus(auditDenied, 401, '未带口令查看审计应拒绝');
   pin = '1234';
-  const blocked = await request('/api/feature/delete', { method: 'POST', body: { id: nestedCount.feature.id } });
-  assertStatus(blocked, 409, '仍有子项时删除计数项应拒绝');
-  await post('feature/delete', { id: nestedLeaf.feature.id });
-  await post('feature/delete', { id: nestedCount.feature.id });
+  const nestedRecursive = await post('feature/delete', { id: nestedCount.feature.id });
+  assert.equal(nestedRecursive.removedCount, 2, '递归删除计数项及其子功能');
+  assert.deepEqual(
+    nestedRecursive.removed.map((item) => item.id).sort(),
+    [nestedCount.feature.id, nestedLeaf.feature.id].sort(),
+  );
   const audit = await request('/api/audit?limit=5');
   assertStatus(audit, 200, '审计列表');
   assert.ok(audit.data.entries.some((entry) => entry.action === '删除功能项'));
   assert.ok(!JSON.stringify(audit.data).includes('1234'), '审计不应泄露口令');
-  log('口令保护、递归删除保护和审计记录生效');
+  log('口令保护、递归删除和审计记录生效');
 
   const backup = await request('/api/backup/list');
   assertStatus(backup, 200, '备份列表');

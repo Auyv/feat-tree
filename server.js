@@ -322,43 +322,69 @@ async function handleApi(req, res, url) {
     const { id } = await readJson(req);
     const index = store.db.features.findIndex((feature) => feature.id === id);
     if (index < 0) throw notFound('功能项不存在');
-    const removed = store.db.features[index];
-    const dependents = store.db.features.filter((feature) => feature.dependencies.includes(id));
-    if (dependents.length) {
-      throw conflict(`无法删除：功能「${removed.name}」被 ${dependents.map((f) => f.name).join('、')} 依赖，请先解除依赖`);
-    }
-    const requiredBy = store.db.features.filter((feature) => (feature.requires || []).includes(id));
-    if (requiredBy.length) {
-      throw conflict(`无法删除：功能「${removed.name}」是 ${requiredBy.map((f) => f.name).join('、')} 的前置条件，请先解除前置关系`);
-    }
-    if (isTree(store.db.features)) {
-      const children = store.db.features.filter((feature) => feature.parentId === id);
-      if (children.length) {
-        throw conflict(`无法删除：功能「${removed.name}」下还有 ${children.map((f) => f.name).join('、')} 子功能，请先删除子功能`);
+    const rootFeature = store.db.features[index];
+    const treeMode = isTree(store.db.features);
+    const removalIds = new Set([id]);
+
+    if (treeMode) {
+      const childrenByParent = new Map();
+      for (const feature of store.db.features) {
+        const parent = feature.parentId || '';
+        if (!childrenByParent.has(parent)) childrenByParent.set(parent, []);
+        childrenByParent.get(parent).push(feature);
+      }
+      const stack = [id];
+      while (stack.length) {
+        const current = stack.pop();
+        for (const child of childrenByParent.get(current) || []) {
+          if (removalIds.has(child.id)) continue;
+          removalIds.add(child.id);
+          stack.push(child.id);
+        }
       }
     } else {
       const channelChildren = store.db.features.filter((feature) => feature.repeatOf === id);
       if (channelChildren.length) {
-        throw conflict(`无法删除：功能「${removed.name}」是 ${channelChildren.map((f) => f.name).join('、')} 的通道计数组，请先处理这些通道字段`);
+        throw conflict(`无法删除：功能「${rootFeature.name}」是 ${channelChildren.map((f) => f.name).join('、')} 的通道计数组，请先处理这些通道字段`);
       }
     }
-    store.db.features.splice(index, 1);
-    for (const feature of store.db.features) {
-      feature.conflicts = feature.conflicts.filter((otherId) => otherId !== id);
-      feature.dependencies = feature.dependencies.filter((otherId) => otherId !== id);
-      feature.requires = (feature.requires || []).filter((otherId) => otherId !== id);
+
+    const removedFeatures = store.db.features.filter((feature) => removalIds.has(feature.id));
+    const survivors = store.db.features.filter((feature) => !removalIds.has(feature.id));
+    const removedName = (refId) => removedFeatures.find((feature) => feature.id === refId)?.name || refId;
+    const referenceBlockers = [];
+    for (const feature of survivors) {
+      const dependencyHits = (feature.dependencies || []).filter((refId) => removalIds.has(refId));
+      const requireHits = (feature.requires || []).filter((refId) => removalIds.has(refId));
+      if (dependencyHits.length) referenceBlockers.push(`「${feature.name}」依赖 ${dependencyHits.map((refId) => `「${removedName(refId)}」`).join('、')}`);
+      if (requireHits.length) referenceBlockers.push(`「${feature.name}」以 ${requireHits.map((refId) => `「${removedName(refId)}」`).join('、')} 为前置条件`);
     }
-    const matchesDeleted = (key) => key === id || key.startsWith(`${id}@`);
+    if (referenceBlockers.length) {
+      throw conflict(`无法递归删除：${referenceBlockers.join('；')}，请先解除这些引用`);
+    }
+
+    store.db.features = survivors;
+    for (const feature of store.db.features) {
+      feature.conflicts = (feature.conflicts || []).filter((otherId) => !removalIds.has(otherId));
+      feature.dependencies = (feature.dependencies || []).filter((otherId) => !removalIds.has(otherId));
+      feature.requires = (feature.requires || []).filter((otherId) => !removalIds.has(otherId));
+    }
+    const matchesDeleted = (key) => removalIds.has(String(key).split('@')[0]);
     const affected = store.db.products.filter((product) => Object.keys(product.selections || {}).some(matchesDeleted));
     const actor = auditContext(req, pathname).actor;
     for (const product of store.db.products) {
       if (product.baseVersionId || !Object.keys(product.selections || {}).some(matchesDeleted)) continue;
-      if (isTree(store.db.features)) product.selections = materializeTree(store.db.features, product.selections);
+      if (treeMode) product.selections = materializeTree(store.db.features, product.selections);
       else delete product.selections[id];
-      touchProduct(product, 'update', actor, `功能库删除「${removed.name}」`);
+      touchProduct(product, 'update', actor, `功能库删除「${rootFeature.name}」`);
     }
     commit();
-    sendJson(res, 200, { ok: true, affectedProducts: affected.map((product) => product.name) });
+    sendJson(res, 200, {
+      ok: true,
+      removedCount: removedFeatures.length,
+      removed: removedFeatures.map((feature) => ({ id: feature.id, name: feature.name })),
+      affectedProducts: affected.map((product) => product.name),
+    });
     return;
   }
 

@@ -247,6 +247,17 @@ try {
   await waitFor(async () => await evaluate(`document.querySelector('[data-value-id="F003-001-004-001@1.2.1"]')?.value === '1792'`), '离线包数量重新展开');
   console.log('✔ 离线包递归数据回显和数量重展开正常');
 
+  await command('Page.navigate', { url: `${BASE}/#/features` });
+  await waitFor(async () => (await evaluate(`document.querySelector('.page-head h1')?.textContent`)) === '功能库', '返回功能库');
+  await evaluate(`document.querySelector('[data-act="delete-feature"][data-id="F003-001-004"]')?.click()`);
+  await waitFor(async () => await evaluate(`document.querySelector('.modal')?.textContent.includes('递归删除功能树') && document.querySelector('.modal')?.textContent.includes('2 项')`), '递归删除确认弹窗');
+  await evaluate(`document.querySelector('.modal [data-ok]')?.click()`);
+  await waitFor(async () => {
+    const db = await state();
+    return !db.features.some((feature) => feature.id === 'F003-001-004' || feature.id === 'F003-001-004-001');
+  }, '递归删除生效');
+  console.log('✔ 界面可递归删除功能子树');
+
   console.log('\nUI 冒烟全部通过 ✅');
 } catch (error) {
   console.error(`\nUI 冒烟失败：${error.message}`);
