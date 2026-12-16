@@ -1,0 +1,13 @@
+node_modules/
+data/
+coverage/
+dist/
+tmp-*.html
+tmp-*.mjs
+tmp-*.png
+preview-*.png
+shot-*.png
+.shot-data/
+*.log
+.DS_Store
+Thumbs.db

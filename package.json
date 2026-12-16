@@ -1,0 +1,33 @@
+{
+  "name": "feat-tree",
+  "version": "1.0.0",
+  "description": "A local-first feature tree configuration manager for embedded products.",
+  "type": "module",
+  "license": "MIT",
+  "author": "Auyv",
+  "keywords": [
+    "embedded",
+    "configuration-management",
+    "feature-tree",
+    "product-variant",
+    "c-header",
+    "local-first"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Auyv/feat-tree.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Auyv/feat-tree/issues"
+  },
+  "homepage": "https://github.com/Auyv/feat-tree#readme",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test --test-isolation=none test/xlsx.test.mjs test/exports.test.mjs test/offline-pack.test.mjs test/tree.test.mjs",
+    "test:e2e": "node test/e2e.mjs",
+    "test:ui": "node test/ui-smoke.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
