@@ -9,17 +9,18 @@ import {
   typeBadge,
   productCounts,
   productSelectionStats,
-  isChannelCount,
 } from './core.js';
 import { openNewProductDialog, openImportPicker } from './views-products.js';
+import { resolveTreeMacros } from './tree.js';
 
 export function renderDashboard() {
   const db = state.db;
+  const macros = resolveTreeMacros(db.features);
   const products = [...db.products].sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
   const versions = [...db.libraryVersions].sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
   const latest = versions[0];
   const counts = productCounts();
-  const countGroups = db.features.filter((f) => isChannelCount(f)).length;
+  const branchParents = new Set(db.features.map((feature) => feature.parentId).filter(Boolean)).size;
   const p0 = db.features.filter((f) => f.priority === 'P0').length;
   const recentFeatures = [...db.features]
     .sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)))
@@ -31,7 +32,7 @@ export function renderDashboard() {
         <div class="spark">${icon('layers')}</div>
         <div class="label">功能定义项</div>
         <div class="value">${db.features.length}</div>
-        <div class="hint">${countGroups} 个动态数量组 · ${p0} 项核心 P0</div>
+        <div class="hint">${branchParents} 个分支父项 · ${p0} 项核心 P0</div>
       </a>
       <a class="stat stat-link" href="#/versions">
         <div class="spark green">${icon('tag')}</div>
@@ -93,7 +94,7 @@ export function renderDashboard() {
         ${priBadge(feature.priority)}
         <div class="grow">
           <div class="title">${esc(feature.name)} <code class="inline-chip">${esc(feature.id)}</code></div>
-          <div class="sub"><span class="mono">${esc(feature.code)}</span></div>
+          <div class="sub"><span class="mono">${esc(macros.get(feature.id) || feature.code)}</span></div>
         </div>
         ${typeBadge(feature)}
         <span class="small muted nowrap">${relTime(feature.updatedAt)}</span>

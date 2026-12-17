@@ -2,6 +2,74 @@
 export function treeRuntime() {
   const isTree = features => features.some(f => /^F\d{3}(?:-|$)/.test(f.id));
   const instanceKey = (id, path) => path.length ? `${id}@${path.join('.')}` : id;
+  const isBranchFeature = feature => feature?.type === 'bool' || (feature?.type === 'int' && feature.channelCount === true);
+  const branchCountOf = (feature, entry) => {
+    if (feature?.type === 'bool') return entry?.enabled === true ? 1 : 0;
+    if (feature?.type === 'int' && feature.channelCount === true) return Math.max(0, Number(entry?.value) || 0);
+    return 0;
+  };
+
+  function boolValueOf(raw, feature, key) {
+    const value = raw ?? feature.defaultIncluded ?? false;
+    if (typeof value === 'boolean') return value;
+    if (typeof value === 'number') {
+      if (value === 0 || value === 1) return value === 1;
+      throw new Error(`「${feature.name}」${key} 布尔值只能是 0 或 1`);
+    }
+    if (typeof value === 'string') {
+      const text = value.trim().toLowerCase();
+      if (['1', 'true', 'yes', 'y', 'on', '√'].includes(text)) return true;
+      if (['0', 'false', 'no', 'n', 'off', ''].includes(text)) return false;
+    }
+    throw new Error(`「${feature.name}」${key} 布尔值只能是 0 或 1`);
+  }
+
+  function resolveTreeMacros(features) {
+    const byId = new Map(features.map(feature => [feature.id, feature]));
+    const macros = new Map();
+    const visiting = new Set();
+    function resolve(feature) {
+      if (!feature) return '';
+      if (macros.has(feature.id)) return macros.get(feature.id);
+      if (visiting.has(feature.id)) return String(feature.code || '').trim().toUpperCase();
+      visiting.add(feature.id);
+      const own = String(feature.code || '').trim().toUpperCase();
+      const parent = byId.get(feature.parentId || '');
+      let macro = own;
+      if (parent) {
+        const parentMacro = resolve(parent);
+        if (own && parentMacro && !own.startsWith(`${parentMacro}_`) && !/^CFG(?:_|$)/.test(own)) {
+          macro = `${parentMacro}_${own}`;
+        }
+      }
+      visiting.delete(feature.id);
+      macros.set(feature.id, macro);
+      return macro;
+    }
+    for (const feature of features) resolve(feature);
+    return macros;
+  }
+
+  function macroSegmentOf(feature, parentMacro) {
+    const own = String(feature?.code || '').trim().toUpperCase();
+    const prefix = `${String(parentMacro || '').trim().toUpperCase()}_`;
+    return prefix.length > 1 && own.startsWith(prefix) ? own.slice(prefix.length) : own;
+  }
+
+  function macroWithInstancePath(features, macros, id, path) {
+    const byId = new Map(features.map(feature => [feature.id, feature]));
+    const feature = byId.get(id);
+    const base = String(macros?.get(id) || feature?.code || '').trim();
+    if (!base || !path.length) return base;
+    const suffixes = [];
+    let parentId = feature?.parentId;
+    for (let i = path.length - 1; i >= 0; i -= 1) {
+      const parent = byId.get(parentId);
+      if (parent?.type !== 'bool') suffixes.unshift(path[i]);
+      parentId = parent?.parentId;
+    }
+    return suffixes.length ? `${base}_${suffixes.join('_')}` : base;
+  }
 
   function materializeTree(features, selections = {}) {
     const children = new Map(), byId = new Map();
@@ -15,7 +83,7 @@ export function treeRuntime() {
     for (const f of features) {
       const parent = f.parentId || '';
       if (!/^F\d{3}(?:-\d{3})*$/.test(f.id) || (f.id.includes('-') ? f.id.slice(0, -4) : '') !== parent) throw new Error(`功能层级与编号不一致 ${f.id}`);
-      if (parent && (byId.get(parent)?.type !== 'int' || !byId.get(parent).channelCount)) throw new Error(`「${f.name}」需要整数父功能 ${parent}`);
+      if (parent && !isBranchFeature(byId.get(parent))) throw new Error(`「${f.name}」需要布尔或数量型整数父功能 ${parent}`);
     }
     for (const list of children.values()) list.sort((a, b) => a.id.localeCompare(b.id));
     const out = {};
@@ -33,7 +101,15 @@ export function treeRuntime() {
       const source = selections?.[key] || {};
       const note = String(source.note ?? '').slice(0, 500);
       if (f.type === 'bool') {
-        out[key] = { enabled: (source.enabled ?? f.defaultIncluded) === true, note };
+        const hasEnabled = source.enabled !== undefined && source.enabled !== null;
+        const hasValue = source.value !== undefined && source.value !== null;
+        const enabled = boolValueOf(hasEnabled ? source.enabled : source.value, f, key);
+        if (hasEnabled && hasValue && boolValueOf(source.value, f, key) !== enabled) {
+          throw new Error(`「${f.name}」${key} 的 enabled 与 0/1 value 不一致`);
+        }
+        out[key] = { enabled, note };
+        const list = children.get(f.id);
+        if (enabled && list) push(list, [...path, 1]);
         continue;
       }
       const raw = source.value ?? f.defaultValue ?? (f.type === 'int' ? 0 : '');
@@ -55,10 +131,10 @@ export function treeRuntime() {
     }
     return out;
   }
-  return { isTree, instanceKey, materializeTree };
+  return { isTree, instanceKey, isBranchFeature, branchCountOf, materializeTree, resolveTreeMacros, macroSegmentOf, macroWithInstancePath };
 }
 
-export const { isTree, instanceKey, materializeTree } = treeRuntime();
+export const { isTree, instanceKey, isBranchFeature, branchCountOf, materializeTree, resolveTreeMacros, macroSegmentOf, macroWithInstancePath } = treeRuntime();
 
 // Instance references are resolved in the scope of the current instance: a child
 // at @2.4 references a same-depth sibling at @2.4, while a root reference has no suffix.
@@ -77,7 +153,7 @@ function splitInstanceKey(key) {
 
 /** Validate/materialize a recursive tree selection and evaluate bool relations per instance. */
 export function analyzeTreeSelection(features, input = {}, { expand = true } = {}) {
-  const selections = materializeTree(features, input);
+  let selections = materializeTree(features, input);
   const byId = new Map(features.map(feature => [feature.id, feature]));
   const autoAdded = [];
   if (expand) {
@@ -95,8 +171,11 @@ export function analyzeTreeSelection(features, input = {}, { expand = true } = {
           if (!target || targetFeature?.type !== 'bool' || target.enabled) continue;
           target.enabled = true;
           autoAdded.push(refKey);
+          selections = materializeTree(features, selections);
           changed = true;
+          break;
         }
+        if (changed) break;
       }
     }
   }

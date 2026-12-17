@@ -265,7 +265,7 @@ test('buildJsonConfig：bool/参数/通道字段的 type/value/values/count/acti
   const kernel = byId.get('F-0001');
   assert.equal(kernel.type, 'bool');
   assert.equal(kernel.enabled, true);
-  assert.equal(kernel.value, null);
+  assert.equal(kernel.value, 1);
   assert.equal(kernel.active, true);
   assert.deepEqual(kernel.requires, []);
 
@@ -437,7 +437,7 @@ test('旧数据缺 type 时按 bool 导出', () => {
   };
   const config = JSON.parse(buildJsonConfig(legacy));
   assert.equal(config.features[0].type, 'bool');
-  assert.equal(config.features[0].value, null);
+  assert.equal(config.features[0].value, 1);
   assert.equal(config.features[0].active, true);
   assert.deepEqual(config.counts, { enabled: 1, params: 0, inactiveParams: 0, total: 1 });
   assert.ok(buildCHeader(legacy).includes('#define FEATURE_OLD 1'));

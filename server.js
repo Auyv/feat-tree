@@ -269,16 +269,22 @@ async function handleApi(req, res, url) {
     const existing = body.id ? store.db.features.find((feature) => feature.id === body.id) : null;
     if (existing && featureType(existing) === 'bool' && body.type && body.type !== 'bool') {
       const refs = store.db.features.filter(
-        (feature) => (feature.dependencies || []).includes(existing.id) || (feature.requires || []).includes(existing.id),
+        (feature) =>
+          (feature.dependencies || []).includes(existing.id) ||
+          (feature.requires || []).includes(existing.id) ||
+          (feature.conflicts || []).includes(existing.id),
       );
       if (refs.length) {
-        throw bad(`「${existing.name}」正被 ${refs.map((feature) => feature.name).join('、')} 依赖/作为前置条件，不能改为参数类型`);
+        throw bad(`「${existing.name}」正被 ${refs.map((feature) => feature.name).join('、')} 依赖、互斥或作为前置条件，不能改为参数类型`);
       }
     }
     const treeMode = isTree(store.db.features);
     if (existing && treeMode) {
       const children = store.db.features.filter((feature) => feature.parentId === existing.id);
-      if (children.length && ((body.type && body.type !== 'int') || body.channelCount === false)) {
+      if (children.length && body.type && body.type !== featureType(existing)) {
+        throw bad(`「${existing.name}」下还有 ${children.map((feature) => feature.name).join('、')} 子功能，父级创建后不可修改类型`);
+      }
+      if (children.length && featureType(existing) === 'int' && body.channelCount === false) {
         throw bad(`「${existing.name}」下还有 ${children.map((feature) => feature.name).join('、')} 子功能，必须保持为数量型整数项`);
       }
     } else if (existing && existing.channelCount && body.channelCount === false) {
@@ -290,22 +296,13 @@ async function handleApi(req, res, url) {
     if (!existing && treeMode && body.parentId) {
       const parent = store.db.features.find((feature) => feature.id === body.parentId);
       if (!parent) throw bad('父功能不存在');
-      if (featureType(parent) !== 'int') throw bad('只有整数类型的功能项才能配置子功能');
-      if (!parent.channelCount) {
-        const max = Number.isInteger(Number(parent.channelMax)) && Number(parent.channelMax) > 0 ? Number(parent.channelMax) : 32;
-        parent.type = 'int';
-        parent.channelCount = true;
-        parent.channelLabel = String(parent.channelLabel || '项').slice(0, 8) || '项';
-        parent.channelMax = Math.min(32, Math.max(1, Math.floor(max)));
-        parent.min = 0;
-        parent.max = Math.max(Number(parent.max) || 0, parent.channelMax);
-        const current = Number(parent.defaultValue);
-        parent.defaultValue = Number.isInteger(current) && current > 0 ? Math.min(current, parent.channelMax) : 1;
-        parent.updatedAt = nowIso();
-      }
+      if (!['bool', 'int'].includes(featureType(parent))) throw bad('只有布尔或整数类型的功能项才能配置子功能');
     }
     const feature = normalizeFeaturePayload(store.db, body, existing, store.idPool('features'));
     if (existing) {
+      for (const key of Object.keys(existing)) {
+        if (!(key in feature)) delete existing[key];
+      }
       Object.assign(existing, feature);
       syncConflictLinks(store.db.features, existing);
     } else {
@@ -776,7 +773,8 @@ async function handleApi(req, res, url) {
       id: String(item.id || ''),
       code: String(item.code || ''),
       name: String(item.name || ''),
-      selected: item.enabled === true,
+      selected: item.enabled === true || Number(item.value) === 1,
+      enabled: typeof item.enabled === 'boolean' ? item.enabled : undefined,
       value: item.value,
       note: String(item.note || '').slice(0, 500),
     }));

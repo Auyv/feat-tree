@@ -18,6 +18,7 @@ import {
   openModal,
   confirmDialog,
 } from './core.js';
+import { isBranchFeature, macroSegmentOf, resolveTreeMacros } from './tree.js';
 
 const PRIORITIES = ['P0', 'P1', 'P2', 'P3'];
 const STATUSES = [
@@ -59,12 +60,14 @@ function constraintSummary(f) {
     return parts.join(' ');
   }
   if (type === 'string' && f.maxLength != null) return `≤ ${f.maxLength} 字符`;
+  if (type === 'bool') return '0 关闭 · 1 启用';
   return '';
 }
 
 function treeHtml({ roots, byId }, folded) {
   const query = state.ui.featureSearch.trim().toLowerCase();
   const { featureCategory, featureStatus } = state.ui;
+  const macros = resolveTreeMacros(state.db.features);
   let count = 0;
 
   function renderNode({ feature: f, children }, depth) {
@@ -72,7 +75,7 @@ function treeHtml({ roots, byId }, folded) {
     const match =
       (featureCategory === 'all' || f.categoryId === featureCategory) &&
       (featureStatus === 'all' || f.status === featureStatus) &&
-      (!query || [f.id, f.name, f.code, f.summary, f.description, f.owner, ...(f.tags || [])].join(' ').toLowerCase().includes(query));
+      (!query || [f.id, f.name, f.code, macros.get(f.id), f.summary, f.description, f.owner, ...(f.tags || [])].join(' ').toLowerCase().includes(query));
     if (!match && !descendants) return '';
     if (match) count += 1;
 
@@ -100,7 +103,7 @@ function treeHtml({ roots, byId }, folded) {
               : `<div class="tree-title tree-leaf">${title}</div>`
           }
           <div class="tree-meta">
-            <code class="macro-chip">${esc(f.code)}</code>
+            <code class="macro-chip">${esc(macros.get(f.id) || f.code)}</code>
             ${!depth ? `<span class="cat-chip">${esc(categoryName(f.categoryId))}</span>` : ''}
             ${f.summary ? `<span>${esc(f.summary)}</span>` : ''}
             ${refs}
@@ -112,7 +115,7 @@ function treeHtml({ roots, byId }, folded) {
         </div>
         <div class="tree-status">${priBadge(f.priority)}${featureStatusBadge(f.status)}<span class="tree-time">${relTime(f.updatedAt)}</span></div>
         <div class="tree-actions">
-          ${type === 'int' && f.channelCount ? `<button class="btn sm" data-act="add-child" data-id="${id}" title="在「${name}」下添加子功能">${icon('plus')}子功能</button>` : ''}
+          ${isBranchFeature(f) ? `<button class="btn sm" data-act="add-child" data-id="${id}" title="在「${name}」下添加子功能">${icon('plus')}子功能</button>` : ''}
           <button class="icon-btn" data-act="edit-feature" data-id="${id}" aria-label="编辑${name}" title="编辑">${icon('edit')}</button>
           <button class="icon-btn danger" data-act="delete-feature" data-id="${id}" aria-label="删除${name}" title="${children.length ? '递归删除整棵子树' : '删除'}">${icon('trash')}</button>
         </div>
@@ -155,7 +158,7 @@ export function renderFeatures() {
       <div class="page-head">
         <div>
           <h1>功能库</h1>
-          <p class="sub">${tree.roots.length} 个根模块 · 共 ${state.db.features.length} 项定义。启用“按数量生成子项”的整数项可递归挂载子功能（0 停用，N 生成 N 组）。</p>
+          <p class="sub">${tree.roots.length} 个根模块 · 共 ${state.db.features.length} 项定义。布尔开关（0/1）与数量型整数项都可递归挂载子功能。</p>
         </div>
         <div class="actions">
           <a class="btn" href="/api/library/export?format=csv">${icon('download')} 导出 CSV</a>
@@ -245,15 +248,18 @@ export function renderFeatures() {
   };
 }
 
-function refPicker(kind, features, selected) {
+function refPicker(kind, features, selected, macros = new Map()) {
   const items = features
     .map(
-      (feature) => `
-      <label class="rp-item" data-text="${esc(`${feature.name} ${feature.code}`.toLowerCase())}">
+      (feature) => {
+        const macro = macros.get(feature.id) || feature.code;
+        return `
+      <label class="rp-item" data-text="${esc(`${feature.name} ${macro}`.toLowerCase())}">
         <input type="checkbox" value="${esc(feature.id)}" ${selected.has(feature.id) ? 'checked' : ''} />
         <span>${esc(feature.name)}</span>
-        <span class="code">${esc(feature.code)}</span>
-      </label>`,
+        <span class="code">${esc(macro)}</span>
+      </label>`;
+      },
     )
     .join('');
   return `
@@ -272,6 +278,9 @@ export async function openFeatureEditor(id, parentId = '') {
   if (!(await ensureAdmin())) return;
   const existing = id ? state.db.features.find((f) => f.id === id) : null;
   const parent = state.db.features.find((f) => f.id === (existing?.parentId || parentId));
+  const macros = resolveTreeMacros(state.db.features);
+  const parentMacro = parent ? macros.get(parent.id) || parent.code || '' : '';
+  const initialCode = parent && existing ? macroSegmentOf(existing, parentMacro) : existing?.code || '';
   const categories = sortCats(state.db.categories);
   if (!categories.length) {
     toast('请先在「分类管理」中创建功能分类', 'warn');
@@ -305,8 +314,9 @@ export async function openFeatureEditor(id, parentId = '') {
         <input class="input" data-f="name" value="${esc(existing?.name || '')}" placeholder="例如：CAN 通道数 / 波特率" maxlength="80" />
       </div>
       <div class="field">
-        <label>C 宏定义 <span class="req">*</span></label>
-        <input class="input mono" data-f="code" value="${esc(existing?.code || '')}" placeholder="CFG_CAN_BAUDRATE" />
+        <label>${parent ? 'C 宏后缀' : 'C 宏定义（根前缀）'} <span class="req">*</span></label>
+        <input class="input mono" data-f="code" value="${esc(initialCode)}" placeholder="${parent ? '例如：CHANNELS' : '例如：CFG_CAN'}" />
+        <span class="hint" data-macro-preview></span>
       </div>
       <div class="field">
         <label>配置项类型 <span class="req">*</span></label>
@@ -337,7 +347,7 @@ export async function openFeatureEditor(id, parentId = '') {
           <input type="checkbox" data-f="channelCount" ${initialCountEnabled ? 'checked' : ''} ${childCount ? 'disabled' : ''} />
           <span><b>按数量生成子项</b>（0 表示停用，≥1 表示使能并生成对应组数的下级子功能）</span>
         </label>
-        ${childCount ? `<span class="hint">当前已挂载 ${childCount} 个子功能，需保持为数量型整数项</span>` : ''}
+        ${childCount && existing?.type === 'int' ? `<span class="hint">当前已挂载 ${childCount} 个子功能，需保持为数量型整数项</span>` : ''}
       </div>
       <div class="field" data-type-group="int" data-channel-config>
         <label>子项实例前缀</label>
@@ -384,6 +394,7 @@ export async function openFeatureEditor(id, parentId = '') {
 
       <div class="field span-2" data-type-group="bool">
         <label class="checkbox-line"><input type="checkbox" data-f="defaultIncluded" ${existing?.defaultIncluded ? 'checked' : ''} /> 新建配置单时默认开启</label>
+        <span class="hint">布尔值固定为 0（关闭）或 1（启用）；启用时可展开 1 组下级子功能。</span>
       </div>
 
       <div class="field span-2">
@@ -412,15 +423,15 @@ export async function openFeatureEditor(id, parentId = '') {
             ? `
             <div class="field span-2">
               <label>前置条件 <span class="ref-count" data-count="requires">已选 ${draft.requires.size}</span></label>
-              ${refPicker('requires', boolOthers, draft.requires)}
+              ${refPicker('requires', boolOthers, draft.requires, macros)}
             </div>
             <div class="field" data-type-group="bool">
               <label>依赖功能 <span class="ref-count" data-count="dependencies">已选 ${draft.dependencies.size}</span></label>
-              ${refPicker('dependencies', boolOthers, draft.dependencies)}
+              ${refPicker('dependencies', boolOthers, draft.dependencies, macros)}
             </div>
             <div class="field" data-type-group="bool">
               <label>互斥功能 <span class="ref-count" data-count="conflicts">已选 ${draft.conflicts.size}</span></label>
-              ${refPicker('conflicts', boolOthers, draft.conflicts)}
+              ${refPicker('conflicts', boolOthers, draft.conflicts, macros)}
             </div>`
             : `<div class="field span-2"><span class="hint">当前功能库没有其他布尔开关项，无需设置前置、依赖或互斥约束。</span></div>`
         }
@@ -449,7 +460,7 @@ export async function openFeatureEditor(id, parentId = '') {
       ? `编号 ${esc(existing.id)} · 创建于 ${fmtDate(existing.createdAt)}`
       : parent
         ? `挂载于 ${esc(parent.id)} 下，系统自动分配递增编号（如 ${esc(parent.id)}-001）。`
-        : '自动分配根编号（F001、F002…）。需挂载下级子功能时请保持整数类型并勾选“按数量生成子项”。',
+        : '自动分配根编号（F001、F002…）。布尔开关启用后可挂载 1 组子功能；数量型整数项可挂载 N 组子功能。',
     width: 'wide',
     body,
     footer: `
@@ -482,9 +493,25 @@ export async function openFeatureEditor(id, parentId = '') {
       });
 
       const codeInput = el.querySelector('[data-f="code"]');
+      const macroPreview = el.querySelector('[data-macro-preview]');
+      const normalizedCode = () => codeInput.value.trim().replace(/[\s-]+/g, '_').toUpperCase();
+      const updateMacroPreview = () => {
+        const value = normalizedCode();
+        if (!value) {
+          macroPreview.textContent = parent ? `完整宏将自动拼接为 ${parentMacro}_后缀` : '宏需以字母开头，例如 CFG_CAN';
+          return;
+        }
+        let full = value;
+        if (parent && !value.startsWith(`${parentMacro}_`) && !/^CFG(?:_|$)/.test(value)) full = `${parentMacro}_${value}`;
+        const legacy = parent && /^CFG(?:_|$)/.test(value) && !value.startsWith(`${parentMacro}_`);
+        macroPreview.textContent = `完整宏：${full}${legacy ? '（兼容旧版完整宏；改填后缀可启用自动拼接）' : ''}`;
+      };
+      codeInput.addEventListener('input', updateMacroPreview);
       codeInput.addEventListener('blur', () => {
-        codeInput.value = codeInput.value.trim().replace(/[\s-]+/g, '_').toUpperCase();
+        codeInput.value = normalizedCode();
+        updateMacroPreview();
       });
+      updateMacroPreview();
 
       const typeSelect = el.querySelector('[data-f="type"]');
       const channelCountInput = el.querySelector('[data-f="channelCount"]');

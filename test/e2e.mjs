@@ -247,6 +247,92 @@ try {
   );
   log(`差异报告：新增 ${diff.data.counts.added} / 变更 ${diff.data.counts.changed} / 保留 ${diff.data.counts.kept}`);
 
+  const boolRoot = await post('feature', {
+    name: '蓝牙功能',
+    code: 'CFG_BT',
+    categoryId: 'C-02',
+    type: 'bool',
+    defaultIncluded: true,
+  });
+  const boolCount = await post('feature', {
+    name: '蓝牙通道数',
+    code: 'CHANNELS',
+    categoryId: 'C-02',
+    type: 'int',
+    channelCount: true,
+    channelLabel: 'BT',
+    channelMax: 2,
+    defaultValue: 1,
+    parentId: boolRoot.feature.id,
+  });
+  assert.equal(boolCount.feature.code, 'CHANNELS', '数量子功能只保存局部宏后缀');
+  const boolLeaf = await post('feature', {
+    name: '蓝牙波特率',
+    code: 'CFG_BT_CHANNELS_BAUDRATE',
+    categoryId: 'C-02',
+    type: 'int',
+    min: 9600,
+    max: 1000000,
+    defaultValue: 115200,
+    parentId: boolCount.feature.id,
+  });
+  assert.equal(boolLeaf.feature.code, 'BAUDRATE', '输入完整父级前缀时自动归一化为子级后缀');
+  const duplicateMacro = await request('/api/feature', {
+    method: 'POST',
+    body: { name: '重复拼接宏', code: 'CHANNELS_BAUDRATE', categoryId: 'C-02', type: 'string', parentId: boolRoot.feature.id },
+  });
+  assertStatus(duplicateMacro, 400, '拼接后的完整宏冲突应拒绝');
+  assert.ok(String(duplicateMacro.data?.error || '').includes('CFG_BT_CHANNELS_BAUDRATE'));
+
+  const boolProduct = (await post('product', { name: '布尔分支测试', baseVersionId: '' })).product;
+  const boolCountKey = `${boolCount.feature.id}@1`;
+  const boolLeafKey = `${boolLeaf.feature.id}@1.1`;
+  assert.equal(boolProduct.selections[boolRoot.feature.id]?.enabled, true, 'bool 默认启用时导出值为 1');
+  assert.equal(boolProduct.selections[boolCountKey]?.value, 1, '启用的 bool 父项应生成一组子功能');
+  assert.equal(boolProduct.selections[boolLeafKey]?.value, 115200);
+
+  const boolSaved = await post('product', {
+    id: boolProduct.id,
+    revision: boolProduct.revision,
+    selections: { ...boolProduct.selections, [boolCountKey]: { ...boolProduct.selections[boolCountKey], value: 2 } },
+  });
+  assert.equal(boolSaved.product.selections[`${boolLeaf.feature.id}@1.2`]?.value, 115200, 'bool 子树内数量项可递归展开');
+
+  const invalidBoolSave = await request('/api/product', {
+    method: 'POST',
+    body: {
+      id: boolProduct.id,
+      revision: boolSaved.product.revision,
+      selections: { ...boolSaved.product.selections, [boolRoot.feature.id]: { value: 2, note: '' } },
+    },
+  });
+  assertStatus(invalidBoolSave, 400, 'bool 保存值只能是 0 或 1');
+  assert.ok(String(invalidBoolSave.data?.error || '').includes('0 或 1'));
+
+  const boolJson = await request(`/api/product/${boolProduct.id}/export?format=json`);
+  assertStatus(boolJson, 200, '布尔分支 JSON 导出');
+  const boolRootJson = boolJson.data.features.find((feature) => feature.id === boolRoot.feature.id);
+  assert.equal(boolRootJson.value, 1, 'JSON 中 bool 使用数值 1/0');
+  const boolCountJson = boolJson.data.features.find((feature) => feature.id === boolCountKey);
+  assert.equal(boolCountJson.code, 'CFG_BT_CHANNELS');
+  const boolLeafJson = boolJson.data.features.find((feature) => feature.id === `${boolLeaf.feature.id}@1.2`);
+  assert.equal(boolLeafJson.code, 'CFG_BT_CHANNELS_BAUDRATE_2', '宏按父级拼接，bool 固定实例不追加编号');
+  const boolHeader = await request(`/api/product/${boolProduct.id}/export?format=c`);
+  assertStatus(boolHeader, 200, '布尔分支 C 头文件导出');
+  assert.ok(boolHeader.data.includes('#define CFG_BT 1'));
+  assert.ok(boolHeader.data.includes('#define CFG_BT_CHANNELS 2'));
+  assert.ok(boolHeader.data.includes('#define CFG_BT_CHANNELS_BAUDRATE_2 115200'));
+
+  const boolDisabled = await post('product', {
+    id: boolProduct.id,
+    revision: boolSaved.product.revision,
+    selections: { ...boolSaved.product.selections, [boolRoot.feature.id]: { enabled: false, note: '' } },
+  });
+  assert.equal(boolDisabled.product.selections[boolRoot.feature.id]?.enabled, false);
+  assert.equal(boolDisabled.product.selections[boolCountKey], undefined, '关闭 bool 父项后服务端裁掉整棵子树');
+  await post('feature/delete', { id: boolRoot.feature.id });
+  log('bool 0/1 子树与自动拼接宏的服务端校验、递归展开、导出和裁剪生效');
+
   const tempRoot = await post('feature', {
     name: '临时递归模块',
     code: 'CFG_TMP_ROOT_COUNT',

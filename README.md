@@ -11,7 +11,7 @@ FeatTree helps embedded teams maintain a recursive product feature tree, create 
 ## Features
 
 - **Recursive feature tree** — create arbitrarily nested features such as `F001`, `F001-001` and `F002-002-001`.
-- **Count-driven instances** — an integer feature can generate repeated child configurations; `0` disables the branch and `N >= 1` creates N instances.
+- **Boolean and count-driven branches** — a boolean feature is an explicit `0/1` switch and can expand one child group when enabled; an integer count item can generate N repeated child groups.
 - **Versioned feature library** — publish immutable library snapshots and keep historical product configurations reproducible.
 - **Product configuration sheets** — draft, submit, confirm and archive customer/product configurations.
 - **Three collaboration modes** — LAN web UI, Excel round-trip and single-file offline HTML forms.
@@ -61,21 +61,30 @@ F003  CAN 功能
    └─ F003-001-003  波特率
 ```
 
-Only an integer feature marked as a count item can have children:
+A boolean feature or an integer feature marked as a count item can have children:
 
-- `0` means the branch is disabled;
-- `N >= 1` means N independent child configuration instances are generated;
-- child instances can themselves contain further count items, forming a recursive tree.
+- boolean `0` means disabled and boolean `1` means enabled; an enabled boolean expands exactly one child configuration group;
+- count `0` means the branch is disabled;
+- count `N >= 1` means N independent child configuration instances are generated;
+- child instances can themselves contain further boolean or count branches, forming a recursive tree.
 
-Exported C macros are expanded by instance path, for example:
+Child definitions normally store only local macro suffixes. FeatTree concatenates them with their parent prefixes automatically:
+
+```text
+CFG_CAN + CHANNELS → CFG_CAN_CHANNELS
+CFG_CAN_CHANNELS + BAUDRATE → CFG_CAN_CHANNELS_BAUDRATE
+```
+
+Exported C macros are expanded by instance path. Numeric indexes contributed by boolean parents are structural only and are not appended to macro names. For example:
 
 ```c
-#define CFG_CAN_CHANNELS 2
-#define CFG_CAN_CH_TYPE_1 "CAN 2.0B"
-#define CFG_CAN_CH_TYPE_2 "CAN FD"
-#define CFG_CAN_BAUDRATE_1 500000
-#define CFG_CAN_BAUDRATE_2 1000000
+#define CFG_BT 1
+#define CFG_BT_CHANNELS 2
+#define CFG_BT_CHANNELS_BAUDRATE_1 115200
+#define CFG_BT_CHANNELS_BAUDRATE_2 115200
 ```
+
+Legacy child definitions that already contain a complete `CFG_*` macro remain absolute for backward compatibility; newly entered local suffixes use automatic concatenation.
 
 ## License
 
@@ -96,7 +105,7 @@ FeatTree 是面向嵌入式产品线的本地化功能树配置管理工具。�
 ### 核心能力
 
 - **递归功能树**：功能编号自动按层级生成，例如 `F001`、`F001-001`、`F002-002-001`。
-- **数量型父功能**：整数项可作为父项，填写 `0` 关闭分支，填写 `N` 生成 N 组子配置。
+- **布尔 / 数量型父功能**：布尔项固定为 `0/1`，启用时展开 1 组子配置；整数数量项填 `N` 时生成 N 组子配置，填 `0` 关闭分支。
 - **多级实例展开**：每组 CAN、APN、诊断报文等子配置都可以继续包含自己的数量型子项。
 - **功能库版本**：发布后形成只读快照；配置单绑定基准版本，历史配置可复现。
 - **配置单流转**：草稿 → 已提交 → 已确认 → 已归档，可退回草稿。
@@ -111,6 +120,26 @@ FeatTree 是面向嵌入式产品线的本地化功能树配置管理工具。�
 3. **离线 HTML 填写包**：生成单文件 HTML，双击即可填写并导出 JSON 回传。
 
 研发维护功能库、发布版本、导入和删除操作可受工程师口令保护；产品经理填写配置单不需要口令。
+
+### C 宏自动拼接
+
+根功能填写完整宏前缀，子功能通常只填写局部后缀，FeatTree 会逐级拼接完整宏：
+
+```text
+CFG_CAN + CHANNELS → CFG_CAN_CHANNELS
+CFG_CAN_CHANNELS + BAUDRATE → CFG_CAN_CHANNELS_BAUDRATE
+```
+
+实例导出时只追加数量型祖先的编号；布尔父项固定实例 `1` 用于实例路径，但不会追加到宏名。例如：
+
+```c
+#define CFG_BT 1
+#define CFG_BT_CHANNELS 2
+#define CFG_BT_CHANNELS_BAUDRATE_1 115200
+#define CFG_BT_CHANNELS_BAUDRATE_2 115200
+```
+
+旧数据中已经写成完整 `CFG_*` 形式的子宏保持兼容，不会被隐式改名；新填写的后缀会启用自动拼接。
 
 ### 组织名称定制
 

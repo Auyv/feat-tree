@@ -1,9 +1,10 @@
 import { state, api, icon, esc, fmtDate, resolveVersion } from './core.js';
+import { isTree, resolveTreeMacros } from './tree.js';
 
 const FIELD_LABELS = {
   type: '类型',
   name: '功能名称',
-  code: '宏定义',
+  code: '宏前缀/后缀',
   categoryId: '分类',
   priority: '优先级',
   status: '状态',
@@ -59,6 +60,12 @@ export function renderVersionDiff(route) {
       sub.textContent = `v${data.from.version}（${fmtDate(data.from.createdAt)}）→ v${data.to.version}（${fmtDate(data.to.createdAt)}）`;
       const targetVersion = resolveVersion(toId);
       const sourceVersion = resolveVersion(fromId);
+      const targetMacros = targetVersion && isTree(targetVersion.features) ? resolveTreeMacros(targetVersion.features) : new Map();
+      const sourceMacros = sourceVersion && isTree(sourceVersion.features) ? resolveTreeMacros(sourceVersion.features) : new Map();
+      const fullMacroOf = (row) => {
+        const macros = row.status === 'removed' ? sourceMacros : targetMacros;
+        return macros.get(row.feature.id) || row.feature.code || '—';
+      };
       const categoryName = (id) => {
         const found =
           targetVersion?.categories.find((category) => category.id === id) ||
@@ -108,7 +115,7 @@ export function renderVersionDiff(route) {
                               <td><span class="diff-tag ${row.status}">${labels[row.status]}</span></td>
                               <td>
                                 <div class="name">${esc(row.feature.name)}</div>
-                                <div class="code mono">${esc(row.feature.code)} · ${esc(row.feature.id)}</div>
+                                <div class="code mono">${esc(fullMacroOf(row))} · ${esc(row.feature.id)}</div>
                               </td>
                               <td>${esc(categoryName(row.feature.categoryId))}</td>
                               <td>${esc(row.feature.priority || '—')}</td>

@@ -9,7 +9,7 @@ import {
   typeBadge,
   priBadge,
 } from './core.js';
-import { instanceKey, materializeTree, analyzeTreeSelection } from './tree.js';
+import { analyzeTreeSelection, branchCountOf, instanceKey, isBranchFeature, macroWithInstancePath, materializeTree, resolveTreeMacros } from './tree.js';
 
 export function createTreeProductEditor(form, byId, folded, markDirty, rerenderList) {
   const { features, categories } = form.library;
@@ -22,11 +22,13 @@ export function createTreeProductEditor(form, byId, folded, markDirty, rerenderL
   for (const list of children.values()) {
     list.sort((a, b) => a.id.localeCompare(b.id, 'en', { numeric: true }));
   }
+  const macros = resolveTreeMacros(features);
+  const branchValue = (f, entry) => branchCountOf(f, entry);
 
   const order = new Map(sortCats(categories).map((cat, i) => [cat.id, i]));
   const roots = children.get('') || [];
   roots.sort((a, b) => (order.get(a.categoryId) ?? Infinity) - (order.get(b.categoryId) ?? Infinity));
-  form.collapsed = new Set(roots.slice(1).filter(isChannelCount).map((f) => f.id));
+  form.collapsed = new Set(roots.slice(1).filter(isBranchFeature).map((f) => f.id));
 
   const normalize = (values) => analyzeTreeSelection(features, values, { expand: true }).selections;
   form.selections = normalize(form.selections);
@@ -34,13 +36,15 @@ export function createTreeProductEditor(form, byId, folded, markDirty, rerenderL
   const definition = (key) => byId.get(key.split('@')[0]);
   const summary = () => `配置实例 <b>${Object.keys(form.selections).length}</b>`;
   const navCount = (f) => {
+    if (featureType(f) === 'bool') return (children.get(f.id) || []).length ? (form.selections[f.id]?.enabled ? '已启用' : '已停用') : '开关';
     if (!isChannelCount(f)) return '1 项';
     const val = Number(form.selections[f.id]?.value || 0);
     return val === 0 ? '已停用' : `${val} 组`;
   };
+  const navValue = (f) => (isBranchFeature(f) ? branchValue(f, form.selections[f.id]) : 1);
   const nav = roots
     .map((f) => {
-      const val = isChannelCount(f) ? Number(form.selections[f.id]?.value || 0) : 1;
+      const val = navValue(f);
       return `<a href="#" data-jump="${esc(f.id)}">
         <span>${esc(f.name)}</span>
         <span class="n ${val > 0 ? 'has' : ''}" data-nav-count="${esc(f.id)}">${navCount(f)}</span>
@@ -85,7 +89,7 @@ export function createTreeProductEditor(form, byId, folded, markDirty, rerenderL
       const f = byId.get(el.dataset.navCount);
       if (!f) continue;
       el.textContent = navCount(f);
-      const val = isChannelCount(f) ? Number(form.selections[f.id]?.value || 0) : 1;
+      const val = navValue(f);
       el.classList.toggle('has', val > 0);
     }
     const banner = document.querySelector('#validation-banner');
@@ -133,6 +137,10 @@ export function createTreeProductEditor(form, byId, folded, markDirty, rerenderL
     </div>`;
   }
 
+  function macroWithPath(f, path) {
+    return macroWithInstancePath(features, macros, f.id, path);
+  }
+
   function listHtml() {
     const query = form.search.trim().toLowerCase();
     const contains = (...parts) => parts.join(' ').toLowerCase().includes(query);
@@ -145,15 +153,16 @@ export function createTreeProductEditor(form, byId, folded, markDirty, rerenderL
       const key = instanceKey(f.id, path);
       const entry = form.selections[key];
       if (!entry || (form.onlySelected && (entry.enabled === false || (isChannelCount(f) && !entry.value)))) return '';
-      const matches = matchParent || contains(f.name, f.code, key, f.summary, f.description, entry.value, entry.note);
+      const matches = matchParent || contains(f.name, f.code, macros.get(f.id), key, f.summary, f.description, entry.value, entry.note);
       const nodes = children.get(f.id) || [];
       const groups = [];
 
-      if (isChannelCount(f) && nodes.length) {
-        for (let n = 1; n <= entry.value; n += 1) {
+      if (isBranchFeature(f) && nodes.length) {
+        const branchSize = branchValue(f, entry);
+        for (let n = 1; n <= branchSize; n += 1) {
           const groupKey = `${key}:${n}`;
           const childPath = [...path, n];
-          const label = !f.channelLabel || f.channelLabel === '项' ? `第 ${n} 组` : `${f.channelLabel}${n}`;
+          const label = featureType(f) === 'bool' ? '启用配置' : !f.channelLabel || f.channelLabel === '项' ? `第 ${n} 组` : `${f.channelLabel}${n}`;
           const pathTag = `@${childPath.join('.')}`;
           const matchGroup = matches || contains(label, pathTag);
           const fields = nodes.map((child) => renderNode(child, childPath, matchGroup)).join('');
@@ -171,7 +180,7 @@ export function createTreeProductEditor(form, byId, folded, markDirty, rerenderL
       const range = rangeHint(f);
       const summaryText = f.summary || f.description || '';
       const metaBits = [
-        f.code ? `<code class="tp-macro">${esc(path.length ? `${f.code}_${path.join('_')}` : f.code)}</code>` : '',
+        f.code ? `<code class="tp-macro">${esc(macroWithPath(f, path))}</code>` : '',
         range ? `<span class="tp-range">${esc(range)}</span>` : '',
         summaryText ? `<span>${esc(summaryText)}</span>` : '',
       ]
@@ -184,11 +193,11 @@ export function createTreeProductEditor(form, byId, folded, markDirty, rerenderL
         ${path.length ? typeBadge(f) : ''}
       </span>`;
       const stoppedHint =
-        isChannelCount(f) && entry.value === 0 && nodes.length
-          ? `<div class="tp-stopped-note">当前数量为 0，已跳过 ${nodes.length} 项下级子配置</div>`
+        isBranchFeature(f) && branchValue(f, entry) === 0 && nodes.length
+          ? `<div class="tp-stopped-note">当前为 0 / 关闭，已跳过 ${nodes.length} 项下级子配置</div>`
           : '';
 
-      return `<section class="tp-node ${path.length ? 'tp-child' : 'tp-root'} ${isChannelCount(f) ? 'tp-parent' : ''}" data-tree-key="${esc(key)}" ${path.length ? '' : `id="cat-${esc(f.id)}"`}>
+      return `<section class="tp-node ${path.length ? 'tp-child' : 'tp-root'} ${isBranchFeature(f) ? 'tp-parent' : ''}" data-tree-key="${esc(key)}" ${path.length ? '' : `id="cat-${esc(f.id)}"`}>
         <div class="tp-row">
           <div class="tp-label">
             ${groups.length ? disclosure(key, caption) : `<div class="tp-static-title">${caption}</div>`}
@@ -269,6 +278,16 @@ export function createTreeProductEditor(form, byId, folded, markDirty, rerenderL
         folded().delete(key);
       } else if (prop === 'enabled') {
         const analyzed = analyzeTreeSelection(features, { ...form.selections, [key]: { ...entry, enabled: value } }, { expand: value });
+        if (!value && (children.get(f.id) || []).length) {
+          const changed = Object.entries(form.selections).filter(([id, item]) => {
+            if (analyzed.selections[id]) return false;
+            return item.note || (item.enabled ?? item.value) !== defaultValueOf(definition(id));
+          });
+          if (changed.length && !window.confirm(`关闭「${f.name}」将移除 ${changed.length} 个已修改的下级子项或备注。确定继续吗？`)) {
+            input.checked = true;
+            return;
+          }
+        }
         form.selections = analyzed.selections;
         if (analyzed.autoAdded.length) {
           toast(`已自动启用依赖项：${analyzed.autoAdded.map(instanceDisplayName).join('、')}`, 'warn');

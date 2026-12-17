@@ -166,6 +166,76 @@ try {
   }, '第三层子功能保存');
   console.log('✔ 通过界面创建 F003-001-004-001 第三层子功能');
 
+  await evaluate(`document.querySelector('[data-act="new-feature"]').click()`);
+  await waitFor(async () => Boolean(await evaluate(`document.querySelector('.modal')`)), '新建布尔根功能弹窗');
+  await evaluate(`(() => {
+    const modal = document.querySelector('.modal');
+    modal.querySelector('[data-f="name"]').value = 'UI 蓝牙功能';
+    modal.querySelector('[data-f="code"]').value = 'CFG_UI_BT';
+    const type = modal.querySelector('[data-f="type"]');
+    type.value = 'bool';
+    type.dispatchEvent(new Event('change', { bubbles: true }));
+    modal.querySelector('[data-f="defaultIncluded"]').checked = true;
+    modal.querySelector('[data-save]').click();
+  })()`);
+  let boolRoot;
+  await waitFor(async () => {
+    const db = await state();
+    boolRoot = db.features.find((item) => item.code === 'CFG_UI_BT' && item.type === 'bool' && !item.parentId);
+    return Boolean(boolRoot);
+  }, '布尔根功能保存');
+  await waitFor(async () => await evaluate(`Boolean(document.querySelector('[data-act="add-child"][data-id="${boolRoot.id}"]'))`), '布尔功能添加子功能按钮');
+  assert.ok(await evaluate(`Boolean(document.querySelector('[data-act="add-child"][data-id="${boolRoot.id}"]'))`), '布尔功能应显示添加子功能按钮');
+
+  await evaluate(`document.querySelector('[data-act="add-child"][data-id="${boolRoot.id}"]').click()`);
+  await waitFor(async () => Boolean(await evaluate(`document.querySelector('.modal')`)), '新建 bool 数量子功能弹窗');
+  assert.ok(await evaluate(`document.querySelector('[data-macro-preview]')?.textContent.includes('CFG_UI_BT_')`), '子功能应实时预览父级宏前缀');
+  await evaluate(`(() => {
+    const modal = document.querySelector('.modal');
+    modal.querySelector('[data-f="name"]').value = '蓝牙通道数';
+    modal.querySelector('[data-f="code"]').value = 'CHANNELS';
+    const type = modal.querySelector('[data-f="type"]');
+    type.value = 'int';
+    type.dispatchEvent(new Event('change', { bubbles: true }));
+    const count = modal.querySelector('[data-f="channelCount"]');
+    count.checked = true;
+    count.dispatchEvent(new Event('change', { bubbles: true }));
+    modal.querySelector('[data-type-group~="int"] [data-f="defaultValue"]').value = '1';
+    modal.querySelector('[data-f="channelLabel"]').value = 'BT';
+    modal.querySelector('[data-f="channelMax"]').value = '2';
+    modal.querySelector('[data-save]').click();
+  })()`);
+  let boolCount;
+  await waitFor(async () => {
+    const db = await state();
+    boolCount = db.features.find((item) => item.parentId === boolRoot.id && item.code === 'CHANNELS');
+    return boolCount?.channelCount === true;
+  }, 'bool 数量子功能保存');
+  assert.equal(boolCount.code, 'CHANNELS', '子功能应保存局部宏后缀');
+
+  await waitFor(async () => await evaluate(`Boolean(document.querySelector('[data-act="add-child"][data-id="${boolCount.id}"]'))`), 'bool 数量项添加子功能按钮');
+  await evaluate(`document.querySelector('[data-act="add-child"][data-id="${boolCount.id}"]')?.click()`);
+  await waitFor(async () => Boolean(await evaluate(`document.querySelector('.modal')`)), '新建 bool 叶子参数弹窗');
+  await evaluate(`(() => {
+    const modal = document.querySelector('.modal');
+    modal.querySelector('[data-f="name"]').value = '蓝牙波特率';
+    modal.querySelector('[data-f="code"]').value = 'BAUDRATE';
+    const type = modal.querySelector('[data-f="type"]');
+    type.value = 'int';
+    type.dispatchEvent(new Event('change', { bubbles: true }));
+    modal.querySelector('[data-type-group~="int"] [data-f="defaultValue"]').value = '115200';
+    modal.querySelector('[data-f="min"]').value = '9600';
+    modal.querySelector('[data-f="max"]').value = '1000000';
+    modal.querySelector('[data-save]').click();
+  })()`);
+  let boolLeaf;
+  await waitFor(async () => {
+    const db = await state();
+    boolLeaf = db.features.find((item) => item.parentId === boolCount.id && item.code === 'BAUDRATE');
+    return Boolean(boolLeaf);
+  }, 'bool 叶子参数保存');
+  console.log('✔ 通过界面创建 bool 父功能、数量子功能和自动拼接宏后缀');
+
   const published = await fetch(`${BASE}/api/library/publish`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
@@ -186,6 +256,20 @@ try {
   assert.ok(await evaluate(`document.body.textContent.includes('数量填 0 停用该项')`));
   assert.ok(await evaluate(`Boolean(document.querySelector('[data-tree-value="F003-001-001@1.1"]'))`), '默认应有一路 CAN');
   console.log('✔ 配置单树形编辑器渲染');
+
+  const boolCountKey = `${boolCount.id}@1`;
+  const boolLeafKey = `${boolLeaf.id}@1.1`;
+  assert.equal(await evaluate(`document.querySelector('[data-tree-value="${boolRoot.id}"]')?.checked`), true, 'bool 根功能默认启用');
+  assert.equal(await evaluate(`document.querySelector('[data-tree-count="${boolCountKey}"]')?.value`), '1', '启用的 bool 应展开一组子功能');
+  assert.ok(await evaluate(`Boolean(document.querySelector('[data-tree-value="${boolLeafKey}"]'))`), 'bool 子树下应渲染叶子参数');
+  assert.ok(await evaluate(`document.body.textContent.includes('CFG_UI_BT_CHANNELS')`), '编辑器应显示自动拼接后的完整宏');
+  await evaluate(`(() => {
+    const input = document.querySelector('[data-tree-count="${boolCountKey}"]');
+    input.value = '2';
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  })()`);
+  await waitFor(async () => await evaluate(`Boolean(document.querySelector('[data-tree-value="${boolLeaf.id}@1.2"]'))`), 'bool 子树第二路展开');
+  console.log('✔ bool 父项启用后展开一组子功能，数量子项可继续递归展开');
 
   await evaluate(`(() => {
     const input = document.querySelector('[data-tree-count="F003-001@1"]');
@@ -229,6 +313,20 @@ try {
   assert.equal(await evaluate(`Boolean(document.querySelector('[data-tree-value="F003-001-004-001@1.2.1"]'))`), false, '裁减后页面不应再显示子项');
   console.log('✔ 数量填 0 会确认并裁减整棵子树');
 
+  await evaluate(`(() => {
+    window.confirm = () => true;
+    const input = document.querySelector('[data-tree-value="${boolRoot.id}"]');
+    input.checked = false;
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  })()`);
+  await waitFor(async () => {
+    const current = await state();
+    const saved = current.products.find((item) => item.id === product.id)?.selections;
+    return saved?.[boolRoot.id]?.enabled === false && saved?.[boolCountKey] === undefined;
+  }, '关闭 bool 父项裁剪子树');
+  assert.equal(await evaluate(`Boolean(document.querySelector('[data-tree-count="${boolCountKey}"]'))`), false, '关闭 bool 后页面不应再显示子功能组');
+  console.log('✔ 关闭 bool 父项会确认并裁减下级子功能');
+
   await evaluate(`document.querySelector('[data-act="save-now"]')?.click()`);
   await sleep(500);
   const savedText = await evaluate(`document.querySelector('#save-state')?.textContent || ''`);
@@ -246,6 +344,17 @@ try {
   })()`);
   await waitFor(async () => await evaluate(`document.querySelector('[data-value-id="F003-001-004-001@1.2.1"]')?.value === '1792'`), '离线包数量重新展开');
   console.log('✔ 离线包递归数据回显和数量重展开正常');
+
+  assert.equal(await evaluate(`document.querySelector('[data-value-id="${boolRoot.id}"]')?.checked`), false, '离线包应回显 bool 关闭状态');
+  assert.equal(await evaluate(`Boolean(document.querySelector('[data-value-id="${boolCountKey}"]'))`), false, 'bool 关闭时离线包不应渲染子功能');
+  await evaluate(`(() => {
+    const input = document.querySelector('[data-value-id="${boolRoot.id}"]');
+    input.checked = true;
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  })()`);
+  await waitFor(async () => await evaluate(`document.querySelector('[data-value-id="${boolCountKey}"]')?.value === '1'`), '离线包 bool 启用后展开子功能');
+  assert.ok(await evaluate(`Boolean(document.querySelector('[data-value-id="${boolLeaf.id}@1.1"]'))`), '离线包应渲染 bool 子树叶子参数');
+  console.log('✔ 离线包支持 bool 0/1 开关和子功能重展开');
 
   await command('Page.navigate', { url: `${BASE}/#/features` });
   await waitFor(async () => (await evaluate(`document.querySelector('.page-head h1')?.textContent`)) === '功能库', '返回功能库');
