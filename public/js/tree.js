@@ -1,6 +1,6 @@
 // Kept self-contained so the offline form, browser and server share one instance model.
 export function treeRuntime() {
-  const isTree = features => features.some(f => /^F\d{3}(?:-|$)/.test(f.id));
+  const isTree = features => features.some(f => /^F\d{2}(?:-|$)/.test(f.id));
   const instanceKey = (id, path) => path.length ? `${id}@${path.join('.')}` : id;
   const isBranchFeature = feature => feature?.type === 'bool' || (feature?.type === 'int' && feature.channelCount === true);
   const branchCountOf = (feature, entry) => {
@@ -9,19 +9,11 @@ export function treeRuntime() {
     return 0;
   };
 
-  function boolValueOf(raw, feature, key) {
-    const value = raw ?? feature.defaultIncluded ?? false;
-    if (typeof value === 'boolean') return value;
-    if (typeof value === 'number') {
-      if (value === 0 || value === 1) return value === 1;
-      throw new Error(`「${feature.name}」${key} 布尔值只能是 0 或 1`);
-    }
-    if (typeof value === 'string') {
-      const text = value.trim().toLowerCase();
-      if (['1', 'true', 'yes', 'y', 'on', '√'].includes(text)) return true;
-      if (['0', 'false', 'no', 'n', 'off', ''].includes(text)) return false;
-    }
-    throw new Error(`「${feature.name}」${key} 布尔值只能是 0 或 1`);
+  function boolValueOf(raw, label) {
+    const value = typeof raw === 'string' ? raw.trim().toLowerCase() : raw;
+    if ([true, 1, '1', 'true'].includes(value)) return true;
+    if ([false, 0, '0', 'false'].includes(value)) return false;
+    throw new Error(`${label} 布尔值只能是 0 或 1（false 或 true）`);
   }
 
   function resolveTreeMacros(features) {
@@ -82,7 +74,10 @@ export function treeRuntime() {
     }
     for (const f of features) {
       const parent = f.parentId || '';
-      if (!/^F\d{3}(?:-\d{3})*$/.test(f.id) || (f.id.includes('-') ? f.id.slice(0, -4) : '') !== parent) throw new Error(`功能层级与编号不一致 ${f.id}`);
+      const split = f.id.lastIndexOf('-');
+      if (!/^F(?!00)\d{2}(?:-(?!00)\d{2})*$/.test(f.id) || (split < 0 ? '' : f.id.slice(0, split)) !== parent) {
+        throw new Error(`功能层级与编号不一致 ${f.id}`);
+      }
       if (parent && !isBranchFeature(byId.get(parent))) throw new Error(`「${f.name}」需要布尔或数量型整数父功能 ${parent}`);
     }
     for (const list of children.values()) list.sort((a, b) => a.id.localeCompare(b.id));
@@ -101,10 +96,11 @@ export function treeRuntime() {
       const source = selections?.[key] || {};
       const note = String(source.note ?? '').slice(0, 500);
       if (f.type === 'bool') {
-        const hasEnabled = source.enabled !== undefined && source.enabled !== null;
-        const hasValue = source.value !== undefined && source.value !== null;
-        const enabled = boolValueOf(hasEnabled ? source.enabled : source.value, f, key);
-        if (hasEnabled && hasValue && boolValueOf(source.value, f, key) !== enabled) {
+        const label = `「${f.name}」${key}`;
+        const hasEnabled = source.enabled !== undefined;
+        const hasValue = source.value !== undefined;
+        const enabled = boolValueOf(hasEnabled ? source.enabled : hasValue ? source.value : f.defaultIncluded ?? false, label);
+        if (hasEnabled && hasValue && boolValueOf(source.value, label) !== enabled) {
           throw new Error(`「${f.name}」${key} 的 enabled 与 0/1 value 不一致`);
         }
         out[key] = { enabled, note };
@@ -131,10 +127,10 @@ export function treeRuntime() {
     }
     return out;
   }
-  return { isTree, instanceKey, isBranchFeature, branchCountOf, materializeTree, resolveTreeMacros, macroSegmentOf, macroWithInstancePath };
+  return { isTree, instanceKey, isBranchFeature, branchCountOf, boolValueOf, materializeTree, resolveTreeMacros, macroSegmentOf, macroWithInstancePath };
 }
 
-export const { isTree, instanceKey, isBranchFeature, branchCountOf, materializeTree, resolveTreeMacros, macroSegmentOf, macroWithInstancePath } = treeRuntime();
+export const { isTree, instanceKey, isBranchFeature, branchCountOf, boolValueOf, materializeTree, resolveTreeMacros, macroSegmentOf, macroWithInstancePath } = treeRuntime();
 
 // Instance references are resolved in the scope of the current instance: a child
 // at @2.4 references a same-depth sibling at @2.4, while a root reference has no suffix.

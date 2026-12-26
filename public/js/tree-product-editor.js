@@ -115,7 +115,7 @@ export function createTreeProductEditor(form, byId, folded, markDirty, rerenderL
       return `<label class="tp-switch">
         <input type="checkbox" data-tree-value="${esc(key)}" ${attr} ${entry.enabled ? 'checked' : ''} />
         <span class="tp-switch-track"></span>
-        <span class="tp-switch-text">${entry.enabled ? '已启用' : '关闭'}</span>
+        <span class="tp-switch-text">${entry.enabled ? 'true (1)' : 'false (0)'}</span>
       </label>`;
     }
     if (isChannelCount(f)) {

@@ -47,8 +47,9 @@ import {
 import { writeXlsx } from './lib/xlsx.js';
 import { buildTemplateWorkbook, parseTemplateWorkbook } from './lib/legacy-xlsx.js';
 import { buildOfflinePack } from './lib/offline-pack.js';
-import { analyzeTreeSelection, isTree, materializeTree } from './public/js/tree.js';
+import { analyzeTreeSelection, isBranchFeature, isTree, materializeTree } from './public/js/tree.js';
 import { carryTree, migrateLibrary } from './lib/tree-model.js';
+import { migrateTreeIds } from './lib/tree-ids.js';
 import { buildTreeWorkbook } from './lib/tree-xlsx.js';
 import { buildTreeOfflinePack } from './lib/tree-offline.js';
 import {
@@ -70,13 +71,13 @@ const APP_VERSION = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 
 
 const store = new Store(DATA_DIR);
 store.init();
-if ((store.db.schemaVersion || 1) < 2) {
+if (store.db.schemaVersion < 3) {
   store.backup();
-  const migratedFrom = structuredClone(store.db.features);
-  migrateLibrary(store.db, nowIso());
+  if (store.db.schemaVersion < 2) migrateLibrary(store.db, nowIso());
+  migrateTreeIds(store.db, store.audit);
   store.writeFile({ ...store.db, auditLog: store.audit });
   store.saved = structuredClone(store.db);
-  console.log(`功能库已升级为递归子功能结构：${migratedFrom.length} 项 → ${store.db.features.length} 项`);
+  console.log(`功能库已升级为两位递归编号，共 ${store.db.features.length} 项`);
 }
 
 const pendingImports = new Map();
@@ -267,6 +268,7 @@ async function handleApi(req, res, url) {
     requireAdmin(req);
     const body = await readJson(req);
     const existing = body.id ? store.db.features.find((feature) => feature.id === body.id) : null;
+    if (body.id && !existing) throw notFound('功能编号已变更或功能已删除，请刷新后重试');
     if (existing && featureType(existing) === 'bool' && body.type && body.type !== 'bool') {
       const refs = store.db.features.filter(
         (feature) =>
@@ -278,16 +280,8 @@ async function handleApi(req, res, url) {
         throw bad(`「${existing.name}」正被 ${refs.map((feature) => feature.name).join('、')} 依赖、互斥或作为前置条件，不能改为参数类型`);
       }
     }
-    const treeMode = isTree(store.db.features);
-    if (existing && treeMode) {
-      const children = store.db.features.filter((feature) => feature.parentId === existing.id);
-      if (children.length && body.type && body.type !== featureType(existing)) {
-        throw bad(`「${existing.name}」下还有 ${children.map((feature) => feature.name).join('、')} 子功能，父级创建后不可修改类型`);
-      }
-      if (children.length && featureType(existing) === 'int' && body.channelCount === false) {
-        throw bad(`「${existing.name}」下还有 ${children.map((feature) => feature.name).join('、')} 子功能，必须保持为数量型整数项`);
-      }
-    } else if (existing && existing.channelCount && body.channelCount === false) {
+    const treeMode = store.db.schemaVersion >= 3 || isTree(store.db.features);
+    if (!treeMode && existing && existing.channelCount && body.channelCount === false) {
       const children = store.db.features.filter((feature) => feature.repeatOf === existing.id);
       if (children.length) {
         throw bad(`「${existing.name}」是 ${children.map((feature) => feature.name).join('、')} 的通道计数组，不能取消通道属性`);
@@ -299,6 +293,28 @@ async function handleApi(req, res, url) {
       if (!['bool', 'int'].includes(featureType(parent))) throw bad('只有布尔或整数类型的功能项才能配置子功能');
     }
     const feature = normalizeFeaturePayload(store.db, body, existing, store.idPool('features'));
+    if (existing && treeMode) {
+      if (!isBranchFeature(feature) && store.db.features.some(item => item.parentId === existing.id)) {
+        throw bad(`「${existing.name}」下还有子功能，只能选择布尔开关或数量型整数`);
+      }
+      if (existing.type !== feature.type && isBranchFeature(existing) && isBranchFeature(feature)) {
+        const next = store.db.features.map(item => item === existing ? feature : item);
+        const updates = [];
+        for (const product of store.db.products) {
+          if (product.baseVersionId) continue;
+          try {
+            const selections = carryTree(store.db.features, next, product.selections);
+            if (!isDeepStrictEqual(selections, product.selections)) updates.push({ product, selections });
+          } catch (error) {
+            throw bad(`无法转换工作副本配置单「${product.name}」：${error.message}`);
+          }
+        }
+        for (const { product, selections } of updates) {
+          product.selections = selections;
+          touchProduct(product, 'update', auditContext(req, pathname).actor, `「${feature.name}」改为 ${feature.type}`);
+        }
+      }
+    }
     if (existing) {
       for (const key of Object.keys(existing)) {
         if (!(key in feature)) delete existing[key];
@@ -498,11 +514,10 @@ async function handleApi(req, res, url) {
         customer: body.customer,
         note: body.note,
         baseVersionId: body.baseVersionId,
-        selections: body.selections,
+        selections: body.selections && sanitizeSelections(store.db, body, body.selections, { allowConflicts: true }),
       });
       draft.createdBy = String(body.createdBy || '').slice(0, 40);
       draft.history[0].by = draft.createdBy;
-      if (body.selections) draft.selections = sanitizeSelections(store.db, draft, body.selections, { allowConflicts: true });
       store.db.products.push(draft);
       commit();
       sendJson(res, 200, { product: draft });
@@ -774,7 +789,7 @@ async function handleApi(req, res, url) {
       code: String(item.code || ''),
       name: String(item.name || ''),
       selected: item.enabled === true || Number(item.value) === 1,
-      enabled: typeof item.enabled === 'boolean' ? item.enabled : undefined,
+      enabled: item.enabled,
       value: item.value,
       note: String(item.note || '').slice(0, 500),
     }));

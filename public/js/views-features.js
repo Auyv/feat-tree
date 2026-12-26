@@ -60,7 +60,7 @@ function constraintSummary(f) {
     return parts.join(' ');
   }
   if (type === 'string' && f.maxLength != null) return `≤ ${f.maxLength} 字符`;
-  if (type === 'bool') return '0 关闭 · 1 启用';
+  if (type === 'bool') return 'false (0) 关闭 · true (1) 启用';
   return '';
 }
 
@@ -180,7 +180,7 @@ export function renderFeatures() {
         <div class="toolbar">
           <div class="search">
             ${icon('search')}
-            <input class="input" type="search" id="lib-search" placeholder="搜索编号（如 F003-001）、名称、C 宏或说明…" value="${esc(state.ui.featureSearch)}" />
+            <input class="input" type="search" id="lib-search" placeholder="搜索编号（如 F03-01）、名称、C 宏或说明…" value="${esc(state.ui.featureSearch)}" />
           </div>
           <select class="select" id="lib-category" style="width:146px">${options}</select>
           <select class="select" id="lib-status" style="width:120px">${statusOptions}</select>
@@ -291,6 +291,8 @@ export async function openFeatureEditor(id, parentId = '') {
   const childCount = existing ? state.db.features.filter((f) => f.parentId === existing.id).length : 0;
   const initialType = existing ? featureType(existing) : parent ? 'string' : 'int';
   const initialCountEnabled = existing?.channelCount || childCount > 0 || (!existing && !parent);
+  const boolDefault = existing?.channelCount ? existing.defaultValue === 1 : existing?.defaultIncluded === true;
+  const intDefault = existing?.type === 'bool' ? Number(boolDefault) : existing?.defaultValue ?? (initialCountEnabled ? 1 : 0);
   const draft = {
     dependencies: new Set(existing?.dependencies || []),
     conflicts: new Set(existing?.conflicts || []),
@@ -321,10 +323,10 @@ export async function openFeatureEditor(id, parentId = '') {
       <div class="field">
         <label>配置项类型 <span class="req">*</span></label>
         <select class="select" data-f="type">
-          ${['int', 'string', 'bool']
+          ${(childCount ? ['int', 'bool'] : ['int', 'string', 'bool'])
             .map(
               (type) =>
-                `<option value="${type}" ${initialType === type ? 'selected' : ''}>${TYPE_LABEL[type]}${type === 'int' ? '（数字 / 数量组）' : type === 'string' ? '（文本参数）' : '（功能开关）'}</option>`,
+                `<option value="${type}" ${initialType === type ? 'selected' : ''}>${TYPE_LABEL[type]}${type === 'int' ? '（数字 / 数量组）' : type === 'string' ? '（文本参数）' : '（bool 功能开关）'}</option>`,
             )
             .join('')}
         </select>
@@ -347,7 +349,7 @@ export async function openFeatureEditor(id, parentId = '') {
           <input type="checkbox" data-f="channelCount" ${initialCountEnabled ? 'checked' : ''} ${childCount ? 'disabled' : ''} />
           <span><b>按数量生成子项</b>（0 表示停用，≥1 表示使能并生成对应组数的下级子功能）</span>
         </label>
-        ${childCount && existing?.type === 'int' ? `<span class="hint">当前已挂载 ${childCount} 个子功能，需保持为数量型整数项</span>` : ''}
+        ${childCount ? `<span class="hint">已有 ${childCount} 个子功能。如只需控制开关，可将配置项类型改为布尔。</span>` : ''}
       </div>
       <div class="field" data-type-group="int" data-channel-config>
         <label>子项实例前缀</label>
@@ -360,7 +362,7 @@ export async function openFeatureEditor(id, parentId = '') {
 
       <div class="field" data-type-group="int">
         <label>默认值 <span class="req">*</span></label>
-        <input class="input" type="number" data-f="defaultValue" value="${esc(existing?.defaultValue ?? (initialCountEnabled ? 1 : 0))}" />
+        <input class="input" type="number" data-f="defaultValue" value="${esc(intDefault)}" />
       </div>
       <div class="field" data-type-group="int">
         <label>单位</label>
@@ -393,8 +395,12 @@ export async function openFeatureEditor(id, parentId = '') {
       </div>
 
       <div class="field span-2" data-type-group="bool">
-        <label class="checkbox-line"><input type="checkbox" data-f="defaultIncluded" ${existing?.defaultIncluded ? 'checked' : ''} /> 新建配置单时默认开启</label>
-        <span class="hint">布尔值固定为 0（关闭）或 1（启用）；启用时可展开 1 组下级子功能。</span>
+        <label>默认值 <span class="req">*</span></label>
+        <select class="select" data-f="defaultIncluded">
+          <option value="0" ${!boolDefault ? 'selected' : ''}>false (0) 关闭</option>
+          <option value="1" ${boolDefault ? 'selected' : ''}>true (1) 启用</option>
+        </select>
+        <span class="hint">启用时展开一组子功能，关闭时不生成子项。</span>
       </div>
 
       <div class="field span-2">
@@ -459,8 +465,8 @@ export async function openFeatureEditor(id, parentId = '') {
     sub: existing
       ? `编号 ${esc(existing.id)} · 创建于 ${fmtDate(existing.createdAt)}`
       : parent
-        ? `挂载于 ${esc(parent.id)} 下，系统自动分配递增编号（如 ${esc(parent.id)}-001）。`
-        : '自动分配根编号（F001、F002…）。布尔开关启用后可挂载 1 组子功能；数量型整数项可挂载 N 组子功能。',
+        ? `挂载于 ${esc(parent.id)} 下，系统自动分配递增编号（如 ${esc(parent.id)}-01）。`
+        : '自动分配根编号（F01、F02…）。布尔开关启用后可挂载 1 组子功能；数量型整数项可挂载 N 组子功能。',
     width: 'wide',
     body,
     footer: `
@@ -525,8 +531,14 @@ export async function openFeatureEditor(id, parentId = '') {
         el.querySelectorAll('[data-channel-config]').forEach((node) => node.classList.toggle('hidden', !channelOn));
         el.querySelectorAll('[data-plain-int]').forEach((node) => node.classList.toggle('hidden', type !== 'int' || channelOn));
       };
-      if (childCount) typeSelect.disabled = true;
-      typeSelect.addEventListener('change', syncTypeFields);
+      typeSelect.addEventListener('change', () => {
+        const summary = el.querySelector('[data-f="summary"]');
+        const countHint = '0 关闭，填写正整数生成对应数量的子配置。';
+        const boolHint = 'false (0) 关闭，true (1) 启用并展开一组子功能。';
+        if (summary.value === countHint && typeSelect.value === 'bool') summary.value = boolHint;
+        else if (summary.value === boolHint && typeSelect.value === 'int') summary.value = countHint;
+        syncTypeFields();
+      });
       channelCountInput.addEventListener('change', syncTypeFields);
       syncTypeFields();
 
@@ -555,7 +567,7 @@ export async function openFeatureEditor(id, parentId = '') {
           parentId: existing?.parentId || parent?.id || '',
         };
         if (type === 'bool') {
-          payload.defaultIncluded = el.querySelector('[data-f="defaultIncluded"]').checked;
+          payload.defaultIncluded = value('defaultIncluded') === '1';
           payload.dependencies = [...draft.dependencies];
           payload.conflicts = [...draft.conflicts];
         } else {

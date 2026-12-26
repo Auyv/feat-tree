@@ -73,15 +73,23 @@ try {
   const stateRes = await request('/api/state');
   assertStatus(stateRes, 200, '读取状态');
   const db = stateRes.data.db;
-  assert.equal(db.schemaVersion, 2, '启动时自动迁移到树形 schema');
+  assert.equal(db.schemaVersion, 3, '启动时自动迁移到树形 schema');
   assert.equal(db.features.length, 18, '迁移后的功能定义数');
   assert.equal(db.libraryVersions.length, 2, '保留旧版本并自动发布树形版本');
   assert.equal(db.libraryVersions[0].snapshot.features[0].id, 'F-0001', 'LV-001 保留旧版快照');
-  assert.equal(db.libraryVersions[1].snapshot.features[0].id, 'F001', 'LV-002 是树形快照');
-  assert.ok(db.features.some((feature) => feature.id === 'F003-001-003' && feature.parentId === 'F003-001'));
+  assert.equal(db.libraryVersions[1].snapshot.features[0].id, 'F01', 'LV-002 是树形快照');
+  assert.equal(db.features.find(f => f.id === 'F03').type, 'bool');
+  assert.equal(db.features.find(f => f.id === 'F03-01').channelCount, true);
+  assertStatus(await request('/api/product', {
+    method: 'POST', body: { name: '非法布尔值', selections: { F03: { value: 'yes' } } },
+  }), 400, '新建配置单不能传入非法布尔值');
+  assertStatus(await request('/api/import/json', {
+    method: 'POST', body: { baseVersionId: 'LV-002', selected: [{ id: 'F03', enabled: 2 }] },
+  }), 400, '离线 JSON 不能忽略非法 enabled');
+  assert.ok(db.features.some((feature) => feature.id === 'F03-01-03' && feature.parentId === 'F03-01'));
   assert.equal(db.products.length, 0, '初始无配置单');
   assert.equal(db.settings.adminPin, undefined, '不应返回口令');
-  log('旧配置库已迁移为 F001 → F001-001 → F003-001-001 递归结构');
+  log('旧配置库已迁移为 F01 → F01-01 → F03-01-01 递归结构');
 
   const nestedCount = await post('feature', {
     name: '诊断帧数',
@@ -91,9 +99,9 @@ try {
     channelLabel: 'DIAG',
     channelMax: 2,
     defaultValue: 1,
-    parentId: 'F003-001',
+    parentId: 'F03-01',
   });
-  assert.equal(nestedCount.feature.id, 'F003-001-004', '子计数项自动追加同级编号');
+  assert.equal(nestedCount.feature.id, 'F03-01-04', '子计数项自动追加同级编号');
   const nestedLeaf = await post('feature', {
     name: '诊断帧 ID',
     code: 'CFG_DIAG_FRAME_ID',
@@ -103,10 +111,10 @@ try {
     defaultValue: 0x700,
     parentId: nestedCount.feature.id,
   });
-  assert.equal(nestedLeaf.feature.id, 'F003-001-004-001', '支持递归创建第三层子功能');
+  assert.equal(nestedLeaf.feature.id, 'F03-01-04-01', '支持递归创建第三层子功能');
   const invalidParent = await request('/api/feature', {
     method: 'POST',
-    body: { name: '错误子项', code: 'CFG_BAD_CHILD', type: 'string', parentId: 'F003-001-001' },
+    body: { name: '错误子项', code: 'CFG_BAD_CHILD', type: 'string', parentId: 'F03-01-01' },
   });
   assertStatus(invalidParent, 400, '非数量父项不能创建子功能');
   log('递归创建与父项校验生效');
@@ -120,7 +128,7 @@ try {
   const legacyProduct = (await post('product', { name: '旧版本升级', baseVersionId: 'LV-001' })).product;
   assert.ok(legacyProduct.selections['F-0001'], '旧版本配置单仍使用旧键');
   const upgraded = await post('product/upgrade', { id: legacyProduct.id, versionId: 'LV-002', by: '测试' });
-  assert.ok(upgraded.product.selections['F001-001@1'], '旧配置值迁移到第一份树形实例');
+  assert.ok(upgraded.product.selections['F01-01@1'], '旧配置值迁移到第一份树形实例');
   assert.equal(upgraded.product.baseVersionId, 'LV-002');
   log('旧版本配置单可升级到树形版本');
 
@@ -138,8 +146,8 @@ try {
   const valueCol = header.indexOf('参数值');
   const pathCol = header.indexOf('实例路径');
   const dataRows = sheet.rows.slice(headerIndex + 1).filter((row) => row && String(row[idCol] ?? '').trim());
-  assert.ok(dataRows.some((row) => String(row[idCol]).trim() === 'F003-001-001' && String(row[pathCol]).trim() === '@1.1'));
-  assert.ok(dataRows.some((row) => String(row[idCol]).trim() === 'F003-001-004-001' && String(row[pathCol]).trim() === '@1.1.1'));
+  assert.ok(dataRows.some((row) => String(row[idCol]).trim() === 'F03-01-01' && String(row[pathCol]).trim() === '@1.1'));
+  assert.ok(dataRows.some((row) => String(row[idCol]).trim() === 'F03-01-04-01' && String(row[pathCol]).trim() === '@1.1.1'));
   log('Excel 模板包含递归实例路径');
 
   const findRow = (id, instancePath) => {
@@ -160,13 +168,13 @@ try {
     return copy;
   };
 
-  setValue('F001-001', '@1', '树形网关 X3');
-  setValue('F003-001', '@1', 2);
-  copyRow('F003-001-001', '@1.1', '@1.2', 'CAN FD');
-  copyRow('F003-001-002', '@1.1', '@1.2', 75);
-  copyRow('F003-001-003', '@1.1', '@1.2', 1000000);
-  copyRow('F003-001-004', '@1.1', '@1.2', 1);
-  copyRow('F003-001-004-001', '@1.1.1', '@1.2.1', 0x701);
+  setValue('F01-01', '@1', '树形网关 X3');
+  setValue('F03-01', '@1', 2);
+  copyRow('F03-01-01', '@1.1', '@1.2', 'CAN FD');
+  copyRow('F03-01-02', '@1.1', '@1.2', 75);
+  copyRow('F03-01-03', '@1.1', '@1.2', 1000000);
+  copyRow('F03-01-04', '@1.1', '@1.2', 1);
+  copyRow('F03-01-04-01', '@1.1.1', '@1.2.1', 0x701);
 
   const filled = writeXlsx({
     sheets: workbook.sheets.map((item) => ({ name: item.name, rows: item.name === '配置表' ? sheet.rows : item.rows })),
@@ -177,22 +185,22 @@ try {
   });
   assertStatus(imported, 200, '解析树形 Excel');
   assert.equal(imported.data.unknownIds.length, 0);
-  assert.equal(imported.data.selections['F001-001@1'].value, '树形网关 X3');
-  assert.equal(imported.data.selections['F003-001@1'].value, 2);
-  assert.equal(imported.data.selections['F003-001-001@1.2'].value, 'CAN FD');
-  assert.equal(imported.data.selections['F003-001-004-001@1.2.1'].value, 0x701);
+  assert.equal(imported.data.selections['F01-01@1'].value, '树形网关 X3');
+  assert.equal(imported.data.selections['F03-01@1'].value, 2);
+  assert.equal(imported.data.selections['F03-01-01@1.2'].value, 'CAN FD');
+  assert.equal(imported.data.selections['F03-01-04-01@1.2.1'].value, 0x701);
   log('Excel 回导可新增第二路 CAN 及第三层诊断实例');
 
   const applied = await post('import/apply', { token: imported.data.token, mode: 'new', name: '递归导入测试', by: '测试' });
   const product = applied.product;
   assert.equal(product.status, 'submitted');
-  assert.equal(product.selections['F003-001-002@1.2'].value, 75);
-  assert.equal(product.selections['F003-001-004-001@1.2.1'].value, 0x701);
+  assert.equal(product.selections['F03-01-02@1.2'].value, 75);
+  assert.equal(product.selections['F03-01-04-01@1.2.1'].value, 0x701);
   log(`导入生成配置单 ${product.id}`);
 
   const invalidSave = await request('/api/product', {
     method: 'POST',
-    body: { id: product.id, revision: product.revision, selections: { ...product.selections, 'F003-001@1': { value: 99 } } },
+    body: { id: product.id, revision: product.revision, selections: { ...product.selections, 'F03-01@1': { value: 99 } } },
   });
   assertStatus(invalidSave, 400, '超过通道上限应拒绝');
   const stale = await request('/api/product', { method: 'POST', body: { id: product.id, revision: 0, selections: product.selections } });
@@ -201,21 +209,21 @@ try {
 
   const json = await request(`/api/product/${product.id}/export?format=json`);
   assertStatus(json, 200, 'JSON 导出');
-  const canType = json.data.features.find((feature) => feature.id === 'F003-001-001@1.2');
+  const canType = json.data.features.find((feature) => feature.id === 'F03-01-01@1.2');
   assert.equal(canType.value, 'CAN FD');
   assert.deepEqual(canType.instancePath, [1, 2]);
-  assert.equal(canType.code, 'CFG_CAN_CH_TYPE_1_2');
-  const diag = json.data.features.find((feature) => feature.id === 'F003-001-004-001@1.2.1');
+  assert.equal(canType.code, 'CFG_CAN_CH_TYPE_2');
+  const diag = json.data.features.find((feature) => feature.id === 'F03-01-04-01@1.2.1');
   assert.equal(diag.value, 0x701);
   assert.deepEqual(diag.instancePath, [1, 2, 1]);
   log('JSON 导出包含递归实例路径');
 
   const headerFile = await request(`/api/product/${product.id}/export?format=c`);
   assertStatus(headerFile, 200, 'C 头文件导出');
-  assert.ok(headerFile.data.includes('#define CFG_CAN_CHANNELS_1 2'));
-  assert.ok(headerFile.data.includes('#define CFG_CAN_CH_TYPE_1_2 "CAN FD"'));
-  assert.ok(headerFile.data.includes('#define CFG_CAN_BAUDRATE_1_2 1000000'));
-  assert.ok(headerFile.data.includes('#define CFG_DIAG_FRAME_ID_1_2_1 1793'));
+  assert.ok(headerFile.data.includes('#define CFG_CAN_CHANNELS 2'));
+  assert.ok(headerFile.data.includes('#define CFG_CAN_CH_TYPE_2 "CAN FD"'));
+  assert.ok(headerFile.data.includes('#define CFG_CAN_BAUDRATE_2 1000000'));
+  assert.ok(headerFile.data.includes('#define CFG_DIAG_FRAME_ID_2_1 1793'));
   log('C 头文件按完整实例路径展开宏');
 
   const html = await request(`/api/product/${product.id}/export?format=html`);
@@ -234,7 +242,7 @@ try {
 
   const offline = await request(`/api/template/html?productId=${product.id}`);
   assertStatus(offline, 200, '离线填写包');
-  assert.ok(offline.data.includes('F003-001-004-001@1.2.1'));
+  assert.ok(offline.data.includes('F03-01-04-01@1.2.1'));
   assert.ok(!/https?:\/\//.test(offline.data), '离线包无外部资源');
   log('离线 HTML 包支持递归实例');
 
@@ -332,6 +340,28 @@ try {
   assert.equal(boolDisabled.product.selections[boolCountKey], undefined, '关闭 bool 父项后服务端裁掉整棵子树');
   await post('feature/delete', { id: boolRoot.feature.id });
   log('bool 0/1 子树与自动拼接宏的服务端校验、递归展开、导出和裁剪生效');
+
+  for (const patch of [{ type: 'string' }, { type: 'int', channelCount: false }, { defaultIncluded: 'yes' }, { defaultValue: 2 }]) {
+    assertStatus(await request('/api/feature', { method: 'POST', body: { id: 'F03', ...patch } }), 400, '拒绝非法父项或默认值');
+  }
+  const countCan = await post('feature', { id: 'F03', type: 'int', channelCount: true });
+  assert.equal(countCan.feature.defaultValue, 1);
+  const multi = (await post('product', { name: '多组 CAN', baseVersionId: '', selections: { F03: { value: 2 } } })).product;
+  const convert = { id: 'F03', type: 'bool', channelCount: false, defaultIncluded: 'false' };
+  assertStatus(await request('/api/feature', { method: 'POST', body: convert }), 400, '不允许转换时丢失第二组');
+  const before = (await request('/api/state')).data.db;
+  assert.equal(before.features.find(f => f.id === 'F03').type, 'int');
+  assert.equal(before.products.find(p => p.id === boolProduct.id).selections.F03.value, 1);
+  assert.ok(before.products.find(p => p.id === multi.id).selections['F03-01@2']);
+  await post('product', { id: multi.id, revision: multi.revision, selections: { F03: { value: 0, note: '停用' } } });
+  const converted = (await post('feature', convert)).feature;
+  assert.equal(converted.defaultIncluded, false);
+  assert.equal(converted.channelMax, undefined);
+  const after = (await request('/api/state')).data.db;
+  assert.deepEqual(after.products.find(p => p.id === multi.id).selections.F03, { enabled: false, note: '停用' });
+  assert.equal(after.products.find(p => p.id === boolProduct.id).selections.F03.enabled, true);
+  assert.deepEqual(after.products.find(p => p.id === product.id), before.products.find(p => p.id === product.id));
+  log('带子功能的数量项与 bool 双向转换保留工作副本，保护多组数据和版本配置单');
 
   const tempRoot = await post('feature', {
     name: '临时递归模块',

@@ -83,7 +83,7 @@ const q = (value) => JSON.stringify(value);
 try {
   await waitFor(async () => (await fetch(`${BASE}/api/health`)).ok, '服务启动');
   const initial = await state();
-  assert.equal(initial.schemaVersion, 2, '服务启动后应迁移到递归树结构');
+  assert.equal(initial.schemaVersion, 3, '服务启动后应迁移到递归树结构');
 
   let target;
   await waitFor(async () => {
@@ -112,15 +112,42 @@ try {
   await command('Page.navigate', { url: `${BASE}/#/features` });
   await waitFor(async () => (await evaluate(`document.querySelector('.page-head h1')?.textContent`)) === '功能库', '功能库页面');
   assert.equal(await evaluate(`document.querySelectorAll('.library-tree > .lib-group').length`), 4, '应有 4 个根功能');
-  assert.ok(await evaluate(`Boolean(document.querySelector('[data-row="F003-001-001"]'))`), '应渲染迁移后的第三级 CAN 子项');
-  assert.ok(await evaluate(`Boolean(document.querySelector('[data-act="add-child"][data-id="F003-001"]'))`), '数量项应显示添加子功能按钮');
+  assert.ok(await evaluate(`Boolean(document.querySelector('[data-row="F03-01-01"]'))`), '应渲染迁移后的第三级 CAN 子项');
+  assert.ok(await evaluate(`Boolean(document.querySelector('[data-act="add-child"][data-id="F03-01"]'))`), '数量项应显示添加子功能按钮');
   await evaluate(`document.querySelector('[data-act="expand-all"]').click()`);
   assert.equal(await evaluate(`document.querySelectorAll('.tree-children[hidden]').length`), 0, '全部展开后不应有隐藏子树');
   console.log('✔ 功能库递归树渲染和展开正常');
 
-  await evaluate(`document.querySelector('[data-act="add-child"][data-id="F003-001"]').click()`);
+  for (const nextType of ['int', 'bool']) {
+    await evaluate(`document.querySelector('[data-act="edit-feature"][data-id="F03"]').click()`);
+    await waitFor(async () => Boolean(await evaluate(`document.querySelector('.modal [data-f="type"]')`)), '编辑 CAN 功能');
+    const editor = await evaluate(`(() => {
+      const modal = document.querySelector('.modal');
+      const type = modal.querySelector('[data-f="type"]');
+      const initialType = type.value;
+      type.value = '${nextType}';
+      type.dispatchEvent(new Event('change', { bubbles: true }));
+      const field = modal.querySelector('[data-f="defaultIncluded"]');
+      return { initialType, disabled: type.disabled, types: [...type.options].map(o => o.value),
+        options: [...field.options].map(o => o.value), value: field.value, visible: !!field.offsetWidth,
+        countVisible: !!modal.querySelector('[data-f="channelMax"]').offsetWidth };
+    })()`);
+    assert.deepEqual(editor, {
+      initialType: nextType === 'int' ? 'bool' : 'int', disabled: false, types: ['int', 'bool'],
+      options: ['0', '1'], value: '1', visible: nextType === 'bool', countVisible: nextType === 'int',
+    });
+    await evaluate(`document.querySelector('.modal [data-save]').click()`);
+    const expected = nextType === 'int' ? '数量组' : '默认开启';
+    await waitFor(async () => await evaluate(`!document.querySelector('.modal') &&
+      document.querySelector('[data-row="F03"] .tree-value-top')?.textContent.includes('${expected}') &&
+      Boolean(document.querySelector('[data-row="F03-01"]'))`), '保存 CAN 功能类型');
+    assert.equal((await state()).features.find(f => f.id === 'F03').type, nextType);
+  }
+  console.log('✔ 已有子项的 CAN 功能可切换为 bool，默认值仅有 false (0) 和 true (1)');
+
+  await evaluate(`document.querySelector('[data-act="add-child"][data-id="F03-01"]').click()`);
   await waitFor(async () => Boolean(await evaluate(`document.querySelector('.modal')`)), '新建子功能弹窗');
-  assert.ok(await evaluate(`document.querySelector('.modal').textContent.includes('F003-001')`), '弹窗应显示父级编号');
+  assert.ok(await evaluate(`document.querySelector('.modal').textContent.includes('F03-01')`), '弹窗应显示父级编号');
   assert.equal(await evaluate(`document.querySelector('.modal [data-f="categoryId"]').disabled`), true, '子功能分类应继承父项');
   await evaluate(`(() => {
     const modal = document.querySelector('.modal');
@@ -140,12 +167,12 @@ try {
   await waitFor(async () => {
     const db = await state();
     const feature = db.features.find((item) => item.code === 'CFG_UI_DIAG_FRAMES');
-    return feature?.id === 'F003-001-004' && feature.parentId === 'F003-001' && feature.channelCount === true;
+    return feature?.id === 'F03-01-04' && feature.parentId === 'F03-01' && feature.channelCount === true;
   }, '子计数项保存');
-  await waitFor(async () => await evaluate(`Boolean(document.querySelector('[data-row="F003-001-004"]'))`), '子计数项显示');
-  console.log('✔ 通过界面创建 F003-001-004 子计数项');
+  await waitFor(async () => await evaluate(`Boolean(document.querySelector('[data-row="F03-01-04"]'))`), '子计数项显示');
+  console.log('✔ 通过界面创建 F03-01-04 子计数项');
 
-  await evaluate(`document.querySelector('[data-act="add-child"][data-id="F003-001-004"]').click()`);
+  await evaluate(`document.querySelector('[data-act="add-child"][data-id="F03-01-04"]').click()`);
   await waitFor(async () => Boolean(await evaluate(`document.querySelector('.modal')`)), '新建第三层子功能弹窗');
   await evaluate(`(() => {
     const modal = document.querySelector('.modal');
@@ -162,9 +189,9 @@ try {
   await waitFor(async () => {
     const db = await state();
     const feature = db.features.find((item) => item.code === 'CFG_UI_DIAG_ID');
-    return feature?.id === 'F003-001-004-001' && feature.parentId === 'F003-001-004';
+    return feature?.id === 'F03-01-04-01' && feature.parentId === 'F03-01-04';
   }, '第三层子功能保存');
-  console.log('✔ 通过界面创建 F003-001-004-001 第三层子功能');
+  console.log('✔ 通过界面创建 F03-01-04-01 第三层子功能');
 
   await evaluate(`document.querySelector('[data-act="new-feature"]').click()`);
   await waitFor(async () => Boolean(await evaluate(`document.querySelector('.modal')`)), '新建布尔根功能弹窗');
@@ -175,7 +202,7 @@ try {
     const type = modal.querySelector('[data-f="type"]');
     type.value = 'bool';
     type.dispatchEvent(new Event('change', { bubbles: true }));
-    modal.querySelector('[data-f="defaultIncluded"]').checked = true;
+    modal.querySelector('[data-f="defaultIncluded"]').value = '1';
     modal.querySelector('[data-save]').click();
   })()`);
   let boolRoot;
@@ -252,9 +279,9 @@ try {
   const product = (await created.json()).product;
 
   await command('Page.navigate', { url: `${BASE}/?smoke=product#/product/${product.id}` });
-  await waitFor(async () => Boolean(await evaluate(`document.querySelector('[data-tree-count="F003"]')`)), '配置单树形编辑器');
+  await waitFor(async () => Boolean(await evaluate(`document.querySelector('[data-tree-value="F03"][type="checkbox"]')?.checked`)), '配置单 CAN 开关');
   assert.ok(await evaluate(`document.body.textContent.includes('数量填 0 停用该项')`));
-  assert.ok(await evaluate(`Boolean(document.querySelector('[data-tree-value="F003-001-001@1.1"]'))`), '默认应有一路 CAN');
+  assert.ok(await evaluate(`Boolean(document.querySelector('[data-tree-value="F03-01-01@1.1"]'))`), '默认应有一路 CAN');
   console.log('✔ 配置单树形编辑器渲染');
 
   const boolCountKey = `${boolCount.id}@1`;
@@ -272,45 +299,47 @@ try {
   console.log('✔ bool 父项启用后展开一组子功能，数量子项可继续递归展开');
 
   await evaluate(`(() => {
-    const input = document.querySelector('[data-tree-count="F003-001@1"]');
+    const input = document.querySelector('[data-tree-count="F03-01@1"]');
     input.value = '2';
     input.dispatchEvent(new Event('change', { bubbles: true }));
   })()`);
-  await waitFor(async () => await evaluate(`Boolean(document.querySelector('[data-tree-value="F003-001-001@1.2"]'))`), '第二路 CAN 展开');
-  assert.ok(await evaluate(`Boolean(document.querySelector('[data-tree-value="F003-001-004-001@1.2.1"]'))`), '第二路下应有第三层诊断项');
+  await waitFor(async () => await evaluate(`Boolean(document.querySelector('[data-tree-value="F03-01-01@1.2"]'))`), '第二路 CAN 展开');
+  assert.ok(await evaluate(`Boolean(document.querySelector('[data-tree-value="F03-01-04-01@1.2.1"]'))`), '第二路下应有第三层诊断项');
   console.log('✔ CAN 通道数改为 2 后递归展开');
 
   await evaluate(`(() => {
-    const type = document.querySelector('[data-tree-value="F003-001-001@1.2"]');
+    const type = document.querySelector('[data-tree-value="F03-01-01@1.2"]');
     type.value = 'CAN FD';
     type.dispatchEvent(new Event('change', { bubbles: true }));
-    const diag = document.querySelector('[data-tree-value="F003-001-004-001@1.2.1"]');
+    const diag = document.querySelector('[data-tree-value="F03-01-04-01@1.2.1"]');
     diag.value = '1793';
     diag.dispatchEvent(new Event('change', { bubbles: true }));
   })()`);
   await waitFor(async () => {
     const current = await state();
     const saved = current.products.find((item) => item.id === product.id)?.selections;
-    return saved?.['F003-001-001@1.2']?.value === 'CAN FD' && saved?.['F003-001-004-001@1.2.1']?.value === 1793;
+    return saved?.['F03-01-01@1.2']?.value === 'CAN FD' && saved?.['F03-01-04-01@1.2.1']?.value === 1793;
   }, '递归实例自动保存');
   console.log('✔ 第二路及第三层实例值自动保存');
 
+  const initialPage = await evaluate('performance.timeOrigin');
   await command('Page.reload');
-  await waitFor(async () => await evaluate(`document.querySelector('[data-tree-value="F003-001-001@1.2"]')?.value === 'CAN FD' && document.querySelector('[data-tree-value="F003-001-004-001@1.2.1"]')?.value === '1793'`), '刷新后递归值回显');
+  await waitFor(async () => await evaluate('performance.timeOrigin') > initialPage, '页面已重新加载');
+  await waitFor(async () => await evaluate(`document.querySelector('[data-tree-value="F03-01-01@1.2"]')?.value === 'CAN FD' && document.querySelector('[data-tree-value="F03-01-04-01@1.2.1"]')?.value === '1793'`), '刷新后递归值回显');
   console.log('✔ 刷新后递归实例值正常回显');
 
   await evaluate(`(() => {
     window.confirm = () => true;
-    const input = document.querySelector('[data-tree-count="F003-001-004@1.2"]');
+    const input = document.querySelector('[data-tree-count="F03-01-04@1.2"]');
     input.value = '0';
     input.dispatchEvent(new Event('change', { bubbles: true }));
   })()`);
   await waitFor(async () => {
     const current = await state();
     const saved = current.products.find((item) => item.id === product.id)?.selections;
-    return saved?.['F003-001-004@1.2']?.value === 0 && saved?.['F003-001-004-001@1.2.1'] === undefined;
+    return saved?.['F03-01-04@1.2']?.value === 0 && saved?.['F03-01-04-01@1.2.1'] === undefined;
   }, '数量归零裁剪子树');
-  assert.equal(await evaluate(`Boolean(document.querySelector('[data-tree-value="F003-001-004-001@1.2.1"]'))`), false, '裁减后页面不应再显示子项');
+  assert.equal(await evaluate(`Boolean(document.querySelector('[data-tree-value="F03-01-04-01@1.2.1"]'))`), false, '裁减后页面不应再显示子项');
   console.log('✔ 数量填 0 会确认并裁减整棵子树');
 
   await evaluate(`(() => {
@@ -336,13 +365,13 @@ try {
   assert.ok(offline.ok, '下载离线填写包');
   const offlineHtml = Buffer.from(await offline.arrayBuffer()).toString('base64');
   await command('Page.navigate', { url: `data:text/html;charset=utf-8;base64,${offlineHtml}` });
-  await waitFor(async () => await evaluate(`document.querySelector('[data-value-id="F003-001@1"]')?.value === '2'`), '离线包递归值回显');
+  await waitFor(async () => await evaluate(`document.querySelector('[data-value-id="F03-01@1"]')?.value === '2'`), '离线包递归值回显');
   await evaluate(`(() => {
-    const input = document.querySelector('[data-value-id="F003-001-004@1.2"]');
+    const input = document.querySelector('[data-value-id="F03-01-04@1.2"]');
     input.value = '1';
     input.dispatchEvent(new Event('change', { bubbles: true }));
   })()`);
-  await waitFor(async () => await evaluate(`document.querySelector('[data-value-id="F003-001-004-001@1.2.1"]')?.value === '1792'`), '离线包数量重新展开');
+  await waitFor(async () => await evaluate(`document.querySelector('[data-value-id="F03-01-04-01@1.2.1"]')?.value === '1792'`), '离线包数量重新展开');
   console.log('✔ 离线包递归数据回显和数量重展开正常');
 
   assert.equal(await evaluate(`document.querySelector('[data-value-id="${boolRoot.id}"]')?.checked`), false, '离线包应回显 bool 关闭状态');
@@ -358,18 +387,18 @@ try {
 
   await command('Page.navigate', { url: `${BASE}/#/features` });
   await waitFor(async () => (await evaluate(`document.querySelector('.page-head h1')?.textContent`)) === '功能库', '返回功能库');
-  await evaluate(`document.querySelector('[data-act="delete-feature"][data-id="F003-001-004"]')?.click()`);
+  await evaluate(`document.querySelector('[data-act="delete-feature"][data-id="F03-01-04"]')?.click()`);
   await waitFor(async () => await evaluate(`document.querySelector('.modal')?.textContent.includes('递归删除功能树') && document.querySelector('.modal')?.textContent.includes('2 项')`), '递归删除确认弹窗');
   await evaluate(`document.querySelector('.modal [data-ok]')?.click()`);
   await waitFor(async () => {
     const db = await state();
-    return !db.features.some((feature) => feature.id === 'F003-001-004' || feature.id === 'F003-001-004-001');
+    return !db.features.some((feature) => feature.id === 'F03-01-04' || feature.id === 'F03-01-04-01');
   }, '递归删除生效');
   console.log('✔ 界面可递归删除功能子树');
 
   console.log('\nUI 冒烟全部通过 ✅');
 } catch (error) {
-  console.error(`\nUI 冒烟失败：${error.message}`);
+  console.error(`\nUI 冒烟失败：${error.stack}`);
   if (ws) {
     try {
       console.error(`页面内容摘要：${await evaluate(`document.body.innerText.slice(0, 800)`)}`);

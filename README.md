@@ -10,7 +10,7 @@ FeatTree helps embedded teams maintain a recursive product feature tree, create 
 
 ## Features
 
-- **Recursive feature tree** — create arbitrarily nested features such as `F001`, `F001-001` and `F002-002-001`.
+- **Recursive feature tree** — create arbitrarily nested features such as `F01`, `F01-01` and `F02-02-01`.
 - **Boolean and count-driven branches** — a boolean feature is an explicit `0/1` switch and can expand one child group when enabled; an integer count item can generate N repeated child groups.
 - **Versioned feature library** — publish immutable library snapshots and keep historical product configurations reproducible.
 - **Product configuration sheets** — draft, submit, confirm and archive customer/product configurations.
@@ -51,14 +51,14 @@ The organization name is server-side data, not project branding. Fresh installat
 Feature IDs are hierarchical and generated automatically:
 
 ```text
-F001  基本信息
-├─ F001-001  项目名
-├─ F001-002  CPU1 型号
-F003  CAN 功能
-└─ F003-001  CAN 通道数
-   ├─ F003-001-001  通道类型
-   ├─ F003-001-002  采样点
-   └─ F003-001-003  波特率
+F01  基本信息
+├─ F01-01  项目名
+├─ F01-02  CPU1 型号
+F03  CAN 功能
+└─ F03-01  CAN 通道数
+   ├─ F03-01-01  通道类型
+   ├─ F03-01-02  采样点
+   └─ F03-01-03  波特率
 ```
 
 A boolean feature or an integer feature marked as a count item can have children:
@@ -104,7 +104,7 @@ FeatTree 是面向嵌入式产品线的本地化功能树配置管理工具。�
 
 ### 核心能力
 
-- **递归功能树**：功能编号自动按层级生成，例如 `F001`、`F001-001`、`F002-002-001`。
+- **递归功能树**：功能编号自动按层级生成，例如 `F01`、`F01-01`、`F02-02-01`。
 - **布尔 / 数量型父功能**：布尔项固定为 `0/1`，启用时展开 1 组子配置；整数数量项填 `N` 时生成 N 组子配置，填 `0` 关闭分支。
 - **多级实例展开**：每组 CAN、APN、诊断报文等子配置都可以继续包含自己的数量型子项。
 - **功能库版本**：发布后形成只读快照；配置单绑定基准版本，历史配置可复现。
